@@ -437,13 +437,14 @@ if (window.injectedMC !== 1) {
                 apiURL = await resolveApi(result);
                 if (apiURL && siteConfigurations) {
                     maxActiveFetches = Number(result.maxActiveFetches || "1")
-                    showOriginal = result.showOriginal
-                    showColorized = result.showColorized
+                    // defaults apply until the popup has saved a value (a fresh install has none)
+                    showOriginal = result.showOriginal ?? false
+                    showColorized = result.showColorized ?? true
 
-                    cache = result.cache
-                    denoise = result.denoise
-                    colorize = result.colorize
-                    upscale = result.upscale
+                    cache = result.cache ?? false
+                    denoise = result.denoise ?? true
+                    colorize = result.colorize ?? true
+                    upscale = result.upscale ?? false
                     denoiseSigma = result.denoiseSigma || "25"
                     upscaleFactor = "4"  // x2 is broken in the model code, always use x4
 
