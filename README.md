@@ -11,7 +11,7 @@
 [![Free GPU](https://img.shields.io/badge/runs%20on-free%20Kaggle%20GPU-17171a?style=flat-square&logo=kaggle&logoColor=white)](#setup)
 [![Private](https://img.shields.io/badge/privacy-per--site%20allowlist-17171a?style=flat-square)](PRIVACY.md)
 
-<img src="docs/screenshots/demo.gif" width="340" alt="A comic page being colorized with a sweeping reveal">
+<img src="docs/screenshots/demo.gif" width="420" alt="A comic page being colorized with a sweeping reveal">
 
 </div>
 
