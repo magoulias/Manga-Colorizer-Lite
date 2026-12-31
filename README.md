@@ -11,7 +11,7 @@
 [![Free GPU](https://img.shields.io/badge/runs%20on-free%20Kaggle%20GPU-17171a?style=flat-square&logo=kaggle&logoColor=white)](#setup)
 [![Private](https://img.shields.io/badge/privacy-per--site%20allowlist-17171a?style=flat-square)](PRIVACY.md)
 
-<img src="docs/screenshots/demo.gif" width="340" alt="A page from Hokusai Manga (1814) being colorized with a sweeping reveal">
+<img src="docs/screenshots/demo.gif" width="340" alt="A comic page being colorized with a sweeping reveal">
 
 </div>
 
@@ -19,10 +19,10 @@
 
 Turn on a site, open a chapter, and pages color themselves as you scroll. Add 4x upscaling for sharper lines. The model runs on a server you choose: a free Kaggle GPU, or your own PC or Mac mini reached privately over Tailscale.
 
-<p align="center"><img src="docs/screenshots/before-after.png" alt="Hokusai Manga page next to the colorized, 4x upscaled result" width="760"></p>
+<p align="center"><img src="docs/screenshots/before-after.png" alt="Grayscale comic page next to the colorized, 4x upscaled result" width="760"></p>
 
 <p align="center"><img src="docs/screenshots/upscale-closeup.png" alt="Close-up: color only versus color plus 4x upscale" width="620"></p>
-<p align="center"><sub>Real, unedited model output on a page from Hokusai's <i>Manga</i> (1814), the book that gave manga its name. Measured on a free Kaggle T4 for one 700 x 1013 px page: about 2 s for color, about 4.5 s with 4x upscaling. Results vary by art style.</sub></p>
+<p align="center"><sub>Real, unedited model output. The page is from the open webcomic <i>Pepper&amp;Carrot</i> by David Revoy (CC BY 4.0), converted to grayscale first so the tool colors it from scratch. Measured on a free Kaggle T4 for one 760 x 1051 px page: about 2 s for color, about 4.5 s with 4x upscaling. Results vary by art style.</sub></p>
 
 ## Why it's different
 
@@ -114,6 +114,6 @@ docs/               setup notes, publishing guide, screenshots
 
 A fork of [BinitDOX/Manga-Colorizer](https://github.com/BinitDOX/Manga-Colorizer) (MIT), which builds on [qweasdd/manga-colorization-v2](https://github.com/qweasdd/manga-colorization-v2). Models and server by their authors; this fork adds the redesigned add-on, per-site allowlist, multi-server setup, Tailscale/Kaggle tooling and docs. Original notes are kept in [`docs/UPSTREAM-README.md`](docs/UPSTREAM-README.md).
 
-The demo page is from Katsushika Hokusai's *Hokusai Manga* (1814), public domain. Scan: Vanderbilt Fine Arts Gallery, via Wikimedia Commons, converted to grayscale before coloring.
+Demo page: *Pepper&Carrot*, Episode 11 "The Witches of Chaosah", © David Revoy, [peppercarrot.com](https://www.peppercarrot.com), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: converted to grayscale, resized, then colorized and upscaled by this tool.
 
 MIT. Original © 2023 Binit Singh.
