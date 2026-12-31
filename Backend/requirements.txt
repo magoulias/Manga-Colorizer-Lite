@@ -28,3 +28,4 @@ scikit_image
 # pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118
 # Linux without CUDA:
 # pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+einops

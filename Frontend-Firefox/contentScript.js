@@ -283,7 +283,8 @@ if (window.injectedMC !== 1) {
             const options = {
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/json'
+                    'Content-Type': 'application/json',
+                    'ngrok-skip-browser-warning': '1'  // skips ngrok's "Visit Site" interstitial
                 },
                 body: JSON.stringify(postData)
             };
@@ -408,11 +409,32 @@ if (window.injectedMC !== 1) {
     }
 
     // ---- Extension interface functions ----
+    // Server auto-pick: first reachable saved server, starting from the active one. Cached so mutations don't re-probe.
+    let apiCache = { at: 0, url: '' };
+    const probe = (url) => fetch(new URL('/', url), { headers: { 'ngrok-skip-browser-warning': '1' }, cache: 'no-store', signal: AbortSignal.timeout(4000) })
+        .then(r => r.ok ? r.text() : '').then(t => t.includes('Up and Running')).catch(() => false);
+    async function resolveApi(result) {
+        const list = (result.profiles || []).map(p => p.url).filter(Boolean);
+        if (result.autoServer === false || list.length < 2) return result.apiURL;
+        if (Date.now() - apiCache.at < 60000 && apiCache.url) return apiCache.url;
+        const start = Math.max(0, list.indexOf(result.apiURL));
+        for (const url of [...list.slice(start), ...list.slice(0, start)]) {
+            if (await probe(url)) { apiCache = { at: Date.now(), url }; return url; }
+        }
+        return result.apiURL;
+    }
+    const siteMatches = (entry, url) => {
+        const [h, ...p] = entry.trim().split('/');
+        return !!h && (location.hostname === h || location.hostname.endsWith('.' + h)) && location.pathname.startsWith('/' + p.join('/'));
+    };
+
     const colorizeMangaEventHandler = (event=null) => {
         try {
-            browser.storage.local.get(["apiURL", "maxActiveFetches", "showOriginal", "showColorized", "cache", "denoise", "colorize", "upscale", "denoiseSigma", "upscaleFactor",
-                "colorTolerance", "colorStride", "minImgHeight", "minImgHeight"], (result) => {
-                apiURL = result.apiURL;
+            browser.storage.local.get(["websites", "profiles", "autoServer", "apiURL", "maxActiveFetches", "showOriginal", "showColorized", "cache", "denoise", "colorize", "upscale", "denoiseSigma", "upscaleFactor",
+                "colorTolerance", "colorStride", "minImgHeight", "minImgHeight"], async (result) => {
+                // Whitelist: do nothing on a site the user hasn't enabled (also covers sites removed after injection)
+                if (!(result.websites || '').split(/[\n,\s]+/).some(e => siteMatches(e))) return;
+                apiURL = await resolveApi(result);
                 if (apiURL && siteConfigurations) {
                     maxActiveFetches = Number(result.maxActiveFetches || "1")
                     showOriginal = result.showOriginal
@@ -423,7 +445,7 @@ if (window.injectedMC !== 1) {
                     colorize = result.colorize
                     upscale = result.upscale
                     denoiseSigma = result.denoiseSigma || "25"
-                    upscaleFactor = result.upscaleFactor || "4"
+                    upscaleFactor = "4"  // x2 is broken in the model code, always use x4
 
                     const storedColorTolerance = result.colorTolerance;
                     const storedColorStride = result.colorStride;

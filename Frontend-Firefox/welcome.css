@@ -1,0 +1,20 @@
+body{min-height:100vh;display:grid;place-items:start center;padding:48px 16px}
+main{width:min(560px,100%);display:grid;gap:22px}
+main>*{animation:rise .5s var(--ease) both}
+header{display:flex;gap:14px;align-items:center}h1{font-size:24px;letter-spacing:-.02em}h2{font-size:17px;margin-bottom:8px}
+p{color:var(--mute);margin-bottom:12px;line-height:1.55}b{color:var(--ink)}
+a{color:var(--accent)}code{font:12px var(--mono)}
+.sig{height:2px;border-radius:2px;background:var(--line);overflow:hidden}.sig::before{content:"";display:block;height:100%;background:var(--grad);transform:scaleX(var(--s,.15));transform-origin:left;transition:transform 1.1s var(--ease)}
+body[data-step="2"] .sig{--s:.6}body[data-step="3"] .sig,body[data-ok="1"] .sig{--s:1}
+.rail{display:flex;gap:8px;list-style:none;padding:0;font:500 11px var(--mono);text-transform:uppercase;letter-spacing:.09em;color:var(--mute)}
+.rail li{padding:5px 12px;border:1px solid var(--line);border-radius:99px;transition:all .3s var(--ease)}.rail li.on{color:var(--ink);border-color:var(--accent)}
+.cards{display:grid;gap:8px;margin-bottom:16px}
+.card{display:grid;gap:2px;text-align:left;padding:13px 15px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;cursor:pointer;transition:border-color .2s,transform .15s var(--ease)}
+.card span{color:var(--mute);font-size:12px}.card:active{transform:scale(.985)}.card[aria-checked=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.how{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px 4px;margin-bottom:16px}.how ol{padding-left:18px;color:var(--mute);line-height:1.6}.how li{margin-bottom:10px}
+.cmd{display:flex;gap:8px;align-items:center;margin:6px 0;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px}.cmd code{flex:1;overflow-x:auto;white-space:nowrap;color:var(--ink)}
+.cmd button{border:0;background:var(--line);color:var(--ink);font:500 11px var(--mono);padding:4px 9px;border-radius:7px;cursor:pointer}
+.row{display:flex;gap:8px}.row .btn{width:auto;padding:0 18px}
+.result{margin:10px 0 14px;font:12px var(--mono);color:var(--mute);min-height:1.4em}.result[data-state=ok]{color:var(--ok)}.result[data-state=bad]{color:var(--bad)}
+.btn{margin-top:4px}
+section[hidden],[hidden]{display:none!important}

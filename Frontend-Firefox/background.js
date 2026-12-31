@@ -1,13 +1,22 @@
 var websites = [];
 
+// "host" or "host/path": allowed when the page host is that host (or a subdomain) and the path starts with the prefix.
+const siteMatches = (entry, url) => {
+    try {
+        const u = new URL(url), [h, ...p] = entry.trim().split("/");
+        return !!h && (u.hostname === h || u.hostname.endsWith("." + h)) && u.pathname.startsWith("/" + p.join("/"));
+    } catch { return false; }
+};
+const isAllowed = (url) => !!url && websites.some((e) => siteMatches(e, url));
+
 const setWebsitesFromString = ((str) => {
-    if (str) websites = str.split(/[\n,\s+]/)
+    websites = (str || "").split(/[\n,\s]+/).filter(Boolean);  // an empty list must match nothing
 });
 
 browser.runtime.onInstalled.addListener(({reason}) => {
     if (reason === 'install') {
     browser.tabs.create({
-        url: "popup.html"
+        url: "welcome.html"
     });
 }
 });
@@ -25,27 +34,25 @@ const injectContent = ((tab) => {
 });
 
 const injectIfMatches = ((tab) => {
-    if (tab?.url?.startsWith("http")
-            && websites.some(host => tab.url.includes(host)))
-                injectContent(tab);
+    if (isAllowed(tab?.url)) injectContent(tab);
 });
 
 const injectInWebsites = (() => {
     if (websites?.length > 0)
-        browser.tabs.query({url: websites.map(host => '*://' + host + '/*')}, (tabs) => {
+        browser.tabs.query({url: websites.flatMap(e => { const h = e.split("/")[0]; return ['*://' + h + '/*', '*://*.' + h + '/*']; })}, (tabs) => {
             tabs.forEach(tab => { injectIfMatches(tab) });
         });
 });
 
 const injectInCurrentTab = (() => {
     browser.tabs.query({currentWindow: true, active: true}, (tabs) => {
-        injectContent(tabs[0]);
+        if (isAllowed(tabs[0]?.url)) injectContent(tabs[0]);  // never on a site the user hasn't enabled
     })
 })
 async function storageChangeListener(changes, area) {
     if (area === 'local') {
-        if (changes?.websites?.newValue) {
-            setWebsitesFromString(changes?.websites?.newValue);
+        if (changes?.websites) {
+            setWebsitesFromString(changes.websites.newValue);
             injectInWebsites();
         }
         if (changes?.currentTab?.newValue) {

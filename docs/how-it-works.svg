@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 260" font-family="ui-sans-serif,system-ui,sans-serif">
+<rect width="900" height="260" rx="20" fill="#0e0f12"/>
+<defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#8b909b"/><stop offset=".55" stop-color="#ff5a3c"/><stop offset="1" stop-color="#3de0d0"/></linearGradient>
+<marker id="a" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0L8 4L0 8z" fill="#8b909b"/></marker></defs>
+<g fill="#16181d" stroke="#262a32"><rect x="30" y="70" width="230" height="120" rx="16"/><rect x="335" y="70" width="230" height="120" rx="16"/><rect x="640" y="70" width="230" height="120" rx="16"/></g>
+<g fill="#f1f2f4" font-size="17" font-weight="600"><text x="50" y="112">Your browser</text><text x="355" y="112">Your server</text><text x="660" y="112">Colored pages</text></g>
+<g fill="#8b909b" font-size="13"><text x="50" y="138">Firefox / Zen + add-on</text><text x="50" y="158">Runs only on sites you enable</text>
+<text x="355" y="138">Kaggle GPU (free)</text><text x="355" y="158">or your PC / Mac mini</text><text x="355" y="178">reached via ngrok or Tailscale</text>
+<text x="660" y="138">Shown in place as you scroll</text><text x="660" y="158">Fast · Balanced · Best</text></g>
+<g stroke="#8b909b" stroke-width="2" marker-end="url(#a)"><path d="M262 130H331"/><path d="M567 130H636"/></g>
+<g fill="#8b909b" font-size="11" font-family="ui-monospace,Menlo,monospace" text-anchor="middle"><text x="297" y="118">gray page</text><text x="602" y="118">color page</text></g>
+<rect x="30" y="215" width="840" height="3" rx="2" fill="url(#g)"/>
+<text x="450" y="45" fill="#f1f2f4" font-size="20" font-weight="650" text-anchor="middle">The AI never runs on your laptop</text>
+</svg>

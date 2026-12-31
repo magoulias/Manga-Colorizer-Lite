@@ -75,7 +75,7 @@ def colorize_image_data():
             print(f'[-] [{rid}] Denoiser sigma ({denoise_sigma}) cannot be negative, using default')
             denoise_sigma = config.denoise_sigma
 
-        if upscale_factor not in [2, 4]:
+        if upscale_factor != 4:  # x2 is broken upstream ('ScaleFactor=2 is broken')
             print(f'[-] [{rid}] Upscale factor ({upscale_factor}) must be 2 or 4, using default')
             upscale_factor = config.upscale_factor
 
@@ -258,7 +258,7 @@ def initialize_components():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Run Manga Colorizer server')
-    parser.add_argument('--device', choices=['cpu', 'cuda'], default='cuda', help='Device to use')
+    parser.add_argument('--device', choices=['auto', 'cpu', 'cuda', 'mps'], default='auto', help='Device to use')
 
     parser.add_argument('--colorizer_path', default=None, help='Path to colorizer weights')
     parser.add_argument('--colorizer_type', choices=['AlacGAN', 'CycleGAN'], default='AlacGAN',
@@ -278,6 +278,11 @@ if __name__ == '__main__':
     parser.add_argument('--denoise_sigma', default=25, type=int, help='How much noise to expect from the image')
 
     config = parser.parse_args()
+
+    if config.device == 'auto':  # NVIDIA GPU, else Apple Silicon, else CPU
+        import torch
+        config.device = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'
+    print(f"[*] Using device: {config.device}")
 
     # Model Configuration
     # 1. ESRGAN Settings
