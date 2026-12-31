@@ -4,7 +4,7 @@
 
 # Manga Colorizer Lite
 
-**Read black-and-white manga in color. The AI runs on a GPU you control, not on your laptop.**
+**A free AI manga colorizer for Firefox and Zen Browser. Read black-and-white manga in color, with 4x upscaling, on a GPU you control instead of your laptop.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-ff5a3c?style=flat-square)](LICENSE)
 [![Firefox](https://img.shields.io/badge/Firefox%20%2F%20Zen-142%2B-17171a?style=flat-square&logo=firefox-browser&logoColor=white)](docs/PUBLISHING.md)
@@ -17,7 +17,7 @@
 
 ## What it does
 
-Turn on a site, open a chapter, and pages color themselves as you scroll. Add 4x upscaling for sharper lines. The model runs on a server you choose: a free Kaggle GPU, or your own PC or Mac mini reached privately over Tailscale.
+Manga Colorizer Lite is a free, open-source Firefox and Zen Browser extension that colorizes black-and-white manga and comic pages automatically while you read. Turn on a site, open a chapter, and pages color themselves as you scroll. Add 4x upscaling for sharper lines. The model runs on a server you choose: a free Kaggle GPU, or your own PC or Mac mini reached privately over Tailscale.
 
 <p align="center"><img src="docs/screenshots/before-after.png" alt="Grayscale comic page next to the colorized, 4x upscaled result" width="760"></p>
 
@@ -109,6 +109,29 @@ server/             one-command launchers for PC / Mac / Linux
 kaggle/             ready-to-import notebook with idle auto-stop
 docs/               setup notes, publishing guide, screenshots
 ```
+
+## FAQ
+
+**Is there a free way to colorize manga automatically while reading?**
+Yes. Manga Colorizer Lite is free and MIT-licensed. It colorizes pages in your browser using a free Kaggle GPU (about 30 GPU hours a week) or your own PC or Mac, so there is no subscription.
+
+**How do I colorize manga in Firefox or Zen Browser?**
+Install the extension, follow the first-run guide to connect a server, open a manga site, switch on "Colorize on this site", and read. Pages color as you scroll.
+
+**Does it need a powerful computer?**
+No. The AI runs on the server, not your machine. A free Kaggle T4 colors a page in about 2 seconds, or about 4.5 seconds with 4x upscaling.
+
+**Can I use my own PC or Mac mini instead of Kaggle?**
+Yes. Run `server/run.sh` (macOS/Linux) or `server/run.ps1` (Windows) and reach it privately with Tailscale.
+
+**Does it work on every site?**
+It only runs on sites you turn on, and you can remove them any time. It does not touch other sites.
+
+**Does it upscale as well as colorize?**
+Yes. Choose the Best preset for 4x upscaling and cleanup.
+
+**Which AI model does it use?**
+The open-source model from [BinitDOX/Manga-Colorizer](https://github.com/BinitDOX/Manga-Colorizer), with credit to its upstream model authors (see Credits).
 
 ## Credits and license
 

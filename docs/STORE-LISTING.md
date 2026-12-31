@@ -1,7 +1,7 @@
 # Add-on listing text (addons.mozilla.org)
 
 **Name:** Manga Colorizer Lite
-**Summary (250 max):** Color and sharpen manga as you read, on a GPU you control: free Kaggle, or your own PC or Mac. Runs only on the sites you turn on.
+**Summary (250 max):** Free AI manga colorizer for Firefox and Zen. Colors and upscales black-and-white manga as you read, using a free Kaggle GPU or your own PC or Mac. Runs only on sites you turn on.
 **Category:** Photos, Music & Videos (or Other)
 **License:** MIT
 **Homepage / support:** https://github.com/magoulias/Manga-Colorizer-Lite
