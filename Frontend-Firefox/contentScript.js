@@ -231,6 +231,14 @@ if (window.injectedMC !== 1) {
         })
         .catch(error => {
             console.log(`[MC] [${index}] Fetch error: ${error}`);
+            // Let a failed page be retried a few times (server hiccup, dropped connection) instead of staying gray forever
+            const tries = (Number(img.dataset.mcTries) || 0) + 1;
+            img.dataset.mcTries = tries;
+            img.removeAttribute('data-is-processed');
+            if (tries < 4) {
+                img.dataset.mcRetryAt = Date.now() + 3000 * tries;
+                setTimeout(colorizeMangaEventHandler, 3000 * tries + 50);
+            }
         });
     }
 
@@ -497,7 +505,9 @@ if (window.injectedMC !== 1) {
                             total--
                         } else if (img.width > 0 && img.width < minImgWidth || img.height > 0 && img.height < minImgHeight) {
                             skipped++
-                        } else if (activeFetches >= maxActiveFetches){
+                        } else if (Number(img.dataset.mcTries) >= 4) {
+                            failed++
+                        } else if (Date.now() < Number(img.dataset.mcRetryAt || 0) || activeFetches >= maxActiveFetches){
                             awaited++
                         } else {
                             const mangaProps = {title: title, chapter: chapter, altText: pageNameFromAltText}
