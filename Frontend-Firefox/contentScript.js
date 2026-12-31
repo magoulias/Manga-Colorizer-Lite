@@ -436,7 +436,7 @@ if (window.injectedMC !== 1) {
                 if (!(result.websites || '').split(/[\n,\s]+/).some(e => siteMatches(e))) return;
                 apiURL = await resolveApi(result);
                 if (apiURL && siteConfigurations) {
-                    maxActiveFetches = Number(result.maxActiveFetches || "1")
+                    maxActiveFetches = Number(result.maxActiveFetches || "2")
                     // defaults apply until the popup has saved a value (a fresh install has none)
                     showOriginal = result.showOriginal ?? false
                     showColorized = result.showColorized ?? true
@@ -475,6 +475,8 @@ if (window.injectedMC !== 1) {
 
                     const images = document.querySelectorAll('img');
                     total= images.length;
+                    // Native lazy images only load near the viewport; load them all so the rest of the chapter is colored while you read
+                    images.forEach(img => { if (img.loading === 'lazy') img.loading = 'eager'; });
 
                     // Closest-ahead first: the page being read, then the ones below it, then any already scrolled past
                     const top = (img) => img.getBoundingClientRect().top;
