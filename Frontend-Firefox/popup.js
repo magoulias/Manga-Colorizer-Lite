@@ -46,6 +46,7 @@ async function ping() {
   if (seq === pingSeq) {
     document.body.dataset.conn = ms >= 0 ? "ok" : "bad";
     $("why").hidden = ms >= 0;
+    $("nbbox").hidden = ms >= 0 || !/ngrok/.test(url);
     $("why").textContent = /ngrok/.test(url) ? "Is your Kaggle notebook running? Open it and press Run All."
       : /ts\.net|^https?:\/\/100\./.test(url) ? "Is the PC on, running the server, with Tailscale connected here too?"
       : "Check the address and that the server is running.";
@@ -88,6 +89,12 @@ function renderQuality() {
     maxActiveFetches: r.maxActiveFetches || "1", denoiseSigma: r.denoiseSigma || "25", colorTolerance: r.colorTolerance || "30",
     websites: r.websites ?? "", autoServer: r.autoServer ?? true,
   };
+  S.notebookURL = r.notebookURL || "";
+  const openNb = () => browser.tabs.create({ url: S.notebookURL });
+  const okNb = (u) => /^https:\/\/(www\.)?kaggle\.com\/code\//.test(u);
+  $("open").onclick = () => { if (okNb(S.notebookURL)) return openNb(); $("nbrow").hidden = false; $("nb").focus(); };
+  $("nb").onchange = () => { const u = $("nb").value.trim(); if (okNb(u)) { save({ notebookURL: u }); openNb(); } else $("nb").setCustomValidity("Paste a kaggle.com/code/… link"), $("nb").reportValidity(); };
+  $("nb").oninput = () => $("nb").setCustomValidity("");
   $("guide").href = browser.runtime.getURL("welcome.html");
   FLAGS.forEach((k) => { $(k).checked = S[k]; $(k).onchange = () => { save({ [k]: $(k).checked }); if (k.startsWith("show")) send({ action: "toggleVisibility", showOriginal: S.showOriginal, showColorized: S.showColorized }).catch(() => {}); }; });
   Object.entries(NUMS).forEach(([id, k]) => { $(id).value = S[k]; $(id).onchange = () => save({ [k]: $(id).value.trim() }); });
