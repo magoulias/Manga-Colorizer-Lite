@@ -444,7 +444,7 @@ if (window.injectedMC !== 1) {
                     cache = result.cache ?? false
                     denoise = result.denoise ?? true
                     colorize = result.colorize ?? true
-                    upscale = result.upscale ?? false
+                    upscale = result.upscale ?? true
                     denoiseSigma = result.denoiseSigma || "25"
                     upscaleFactor = "4"  // x2 is broken in the model code, always use x4
 
@@ -476,7 +476,12 @@ if (window.injectedMC !== 1) {
                     const images = document.querySelectorAll('img');
                     total= images.length;
 
-                    images.forEach((img, index) => {
+                    // Closest-ahead first: the page being read, then the ones below it, then any already scrolled past
+                    const top = (img) => img.getBoundingClientRect().top;
+                    const order = (img) => { const t = top(img); return t > -img.height ? t : 1e9 - t; };
+                    const ordered = [...images].map((img, index) => ({ img, index })).sort((a, b) => order(a.img) - order(b.img));
+
+                    ordered.forEach(({ img, index }) => {
                         if (img.dataset.isCloned) {
                             return  // continue
                         } else if (img.dataset.isProcessed && img.dataset.isColored) {

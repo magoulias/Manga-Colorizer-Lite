@@ -80,7 +80,7 @@ function renderQuality() {
 // ---- init ----
 (async () => {
   const r = await browser.storage.local.get(null);
-  const upscaleQ = r.upscale ? "best" : r.denoise === false ? "fast" : "balanced";
+  const upscaleQ = r.upscale === false ? (r.denoise === false ? "fast" : "balanced") : "best";  // new installs default to Best
   S = {
     profiles: r.profiles || [{ name: "Cloud", url: r.apiURL || "" }, { name: "Home", url: "" }],
     active: r.active ?? 0, quality: r.quality || upscaleQ,
