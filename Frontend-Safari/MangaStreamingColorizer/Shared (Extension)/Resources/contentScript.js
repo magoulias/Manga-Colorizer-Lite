@@ -24,7 +24,7 @@
 
     // Configuration variables
     var apiURL = '';
-    var maxActiveFetches = 2;  // Pipeline: 1 on GPU + 1 uploading/decoding
+    var maxActiveFetches = 3;  // Pipeline: 1 on GPU + 1 queued ready + 1 uploading/encoding
     var colorTolerance = 30;   // MSE Cutoff check for an already-colored image
     var colorStride = 4;       // Retained for config compatibility
 
@@ -425,7 +425,8 @@
             srcCanvas.height = 0;
         }
 
-        const maxWidth = (isIOS && postMeta.upscale) ? 1600 : 0;
+        const displayPx = Math.round((img.clientWidth || window.innerWidth || 1000) * Math.min(window.devicePixelRatio || 1, 2));
+        const maxWidth = postMeta.upscale ? (isIOS ? 1600 : Math.min(2048, Math.max(1600, displayPx))) : 0;
 
         if (useBinary) {
             try {
@@ -710,7 +711,7 @@
             apiURL = await resolveApi(result);
             if (!apiURL || !siteConfigurations) return;
 
-            maxActiveFetches = Number(result.maxActiveFetches || "2");
+            maxActiveFetches = Number(result.maxActiveFetches || "3");
             showOriginal = result.showOriginal ?? false;
             showColorized = result.showColorized ?? true;
 
@@ -754,13 +755,13 @@
             };
             const ordered = [...images].map((img, index) => ({ img, index })).sort((a, b) => order(a.img) - order(b.img));
 
-            // Proactively eager-load chapter images and pre-decode the next 4 lookahead pages
+            // Proactively eager-load chapter images and pre-decode the next 6 lookahead pages
             let predecoded = 0;
             for (const { img } of ordered) {
                 if (img.dataset.isCloned || img.dataset.isProcessed) continue;
                 if (img.loading === 'lazy') img.loading = 'eager';
                 if (img.decoding !== 'async') img.decoding = 'async';
-                if (predecoded < 4 && img.src && !decodedImgs.has(img)) {
+                if (predecoded < 6 && img.src && !decodedImgs.has(img)) {
                     decodedImgs.add(img);
                     if (img.complete && typeof img.decode === 'function') {
                         img.decode().catch(() => {});

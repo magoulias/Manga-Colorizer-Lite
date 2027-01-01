@@ -88,7 +88,7 @@ function renderQuality() {
     active: r.active ?? 0, quality: r.quality || upscaleQ,
     colorize: r.colorize ?? true, denoise: r.denoise ?? true, cache: r.cache ?? false,
     showColorized: r.showColorized ?? true, showOriginal: r.showOriginal ?? false,
-    maxActiveFetches: r.maxActiveFetches || "2", denoiseSigma: r.denoiseSigma || "25", colorTolerance: r.colorTolerance || "30",
+    maxActiveFetches: r.maxActiveFetches || "3", denoiseSigma: r.denoiseSigma || "25", colorTolerance: r.colorTolerance || "30",
     websites: r.websites ?? "", autoServer: r.autoServer ?? true,
   };
   S.notebookURL = r.notebookURL || "";

@@ -394,7 +394,7 @@ denoiser = None
 inference_lock = threading.Lock()
 mem_cache = OrderedDict()
 mem_cache_lock = threading.Lock()
-MEM_CACHE_MAX = 64
+MEM_CACHE_MAX = 150
 
 def initialize_components():
     global colorizer, upscaler, denoiser

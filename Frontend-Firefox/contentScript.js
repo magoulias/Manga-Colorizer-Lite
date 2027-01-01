@@ -24,7 +24,7 @@
 
     // Configuration variables
     var apiURL = '';
-    var maxActiveFetches = 2;  // Pipeline: 1 on GPU + 1 uploading/decoding
+    var maxActiveFetches = 3;  // Pipeline: 1 on GPU + 1 queued ready + 1 uploading/encoding
     var colorTolerance = 30;   // MSE Cutoff check for an already-colored image
     var colorStride = 4;       // Retained for config compatibility
 
@@ -417,7 +417,13 @@
 
         if (canSendData && srcCanvas) {
             uploadBlob = await canvasToUploadBlob(srcCanvas);
+            srcCanvas.width = 0;
+            srcCanvas.height = 0;
         }
+
+        // Retina-aware GPU width cap (1600-2048px): keeps full 4x 6B sharpening while cutting WebP encode & RAM
+        const displayPx = Math.round((img.clientWidth || window.innerWidth || 1000) * Math.min(window.devicePixelRatio || 1, 2));
+        const maxWidth = postMeta.upscale ? Math.min(2048, Math.max(1600, displayPx)) : 0;
 
         if (useBinary) {
             try {
@@ -436,6 +442,9 @@
                     'X-MC-Title': encodeURIComponent(postMeta.mangaTitle || ''),
                     'X-MC-Chapter': encodeURIComponent(postMeta.mangaChapter || ''),
                 };
+                if (maxWidth > 0) {
+                    headers['X-MC-Max-Width'] = String(maxWidth);
+                }
                 if (uploadBlob) {
                     headers['Content-Type'] = uploadBlob.type || 'application/octet-stream';
                 }
@@ -699,7 +708,7 @@
             apiURL = await resolveApi(result);
             if (!apiURL || !siteConfigurations) return;
 
-            maxActiveFetches = Number(result.maxActiveFetches || "2");
+            maxActiveFetches = Number(result.maxActiveFetches || "3");
             showOriginal = result.showOriginal ?? false;
             showColorized = result.showColorized ?? true;
 
@@ -743,13 +752,13 @@
             };
             const ordered = [...images].map((img, index) => ({ img, index })).sort((a, b) => order(a.img) - order(b.img));
 
-            // Proactively eager-load chapter images and pre-decode the next 4 lookahead pages
+            // Proactively eager-load chapter images and pre-decode the next 6 lookahead pages
             let predecoded = 0;
             for (const { img } of ordered) {
                 if (img.dataset.isCloned || img.dataset.isProcessed) continue;
                 if (img.loading === 'lazy') img.loading = 'eager';
                 if (img.decoding !== 'async') img.decoding = 'async';
-                if (predecoded < 4 && img.src && !decodedImgs.has(img)) {
+                if (predecoded < 6 && img.src && !decodedImgs.has(img)) {
                     decodedImgs.add(img);
                     if (img.complete && typeof img.decode === 'function') {
                         img.decode().catch(() => {});
