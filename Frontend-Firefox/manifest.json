@@ -1,6 +1,6 @@
 {
   "name": "Manga Colorizer Lite",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "description": "Color and sharpen manga as you read, on a GPU you control (free Kaggle, or your own PC or Mac). Runs only on sites you enable.",
   "permissions": [
     "activeTab",

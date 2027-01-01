@@ -9,24 +9,26 @@ import random
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import os
 import gc
 
 import PIL.Image
 import numpy as np
-from flask import Flask, request, jsonify, abort
+from flask import Flask, Response, request, jsonify, abort
 from flask_cors import CORS
+from werkzeug.serving import WSGIRequestHandler
 
 from denoisator import MangaDenoiser
 from colorizator import MangaColorizator
 from upscalator import MangaUpscaler
 from utils.utils import distance_from_grayscale, generate_random_id, \
-    image_to_base64, load_image_as_base64, save_image, sanitize_string, clear_torch_cache
+    image_to_webp_bytes, bytes_to_data_url, load_image_as_base64, save_image, sanitize_string, clear_torch_cache
 
 
 app = Flask(__name__)
-CORS(app, resources={r"/*": {"origins": "*"}})
+CORS(app, resources={r"/*": {"origins": "*"}}, expose_headers=["X-MC-Status", "X-MC-Cache"])
 
 DEFAULT_MODEL_PATHS = {
     # Colorizers
@@ -50,14 +52,164 @@ def resolve_paths(config):
 class ModelSettings:
     pass
 
+
+def _parse_bool_header(val, default):
+    if val is None or val == '':
+        return default
+    return str(val).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _parse_int_header(val, default):
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def run_inference_pipeline(rid, image, denoise, denoise_sigma, colorize, upscale, upscale_factor):
+    # Serialize GPU inference to prevent MPS/CUDA command-queue contention and shared-state races
+    # while allowing HTTP/decode/WebP-encode to run concurrently on CPU threads.
+    with inference_lock:
+        if denoise:
+            print(f'[*] [{rid}] Denoising image...')
+            image = denoise_image(rid, image, denoiser, denoise_sigma)
+
+        # Zero-copy GPU handoff when both AlacGAN and ESRGAN run back-to-back on GPU
+        if colorize and upscale and hasattr(colorizer.strategy, 'process_image_tensor') and hasattr(upscaler.strategy, 'upscale_tensor'):
+            print(f'[*] [{rid}] Colorizing + Upscaling (x{upscale_factor}) on GPU...')
+            t0 = time.time()
+            colorizer.set_image(image, 0)
+            color_tensor = colorizer.colorize_tensor()
+            t_col = time.time() - t0
+            t1 = time.time()
+            image = upscaler.upscale_tensor(color_tensor, upscale_factor)
+            t_up = time.time() - t1
+            print(f'[+] [{rid}] Colorized ({t_col:.2f}s) + Upscaled x{upscale_factor} ({t_up:.2f}s) -> {[*image.shape]}')
+            return image
+
+        if colorize:
+            print(f'[*] [{rid}] Colorizing image...')
+            image = colorize_image(rid, image, colorizer)
+
+        if upscale:
+            print(f'[*] [{rid}] Upscaling image...')
+            image = upscale_image(rid, image, upscaler, upscale_factor)
+
+    return image
+
+
+def process_image_request(rid, orig_image_binary, img_name, img_width, img_height,
+                          colorize, upscale, denoise, denoise_sigma, upscale_factor,
+                          cache, manga_title, manga_chapter, check_grayscale=False):
+    cache_key = hashlib.sha1(orig_image_binary).hexdigest() + f':{int(denoise)}:{denoise_sigma}:{int(colorize)}:{int(upscale)}:{upscale_factor}'
+    with mem_cache_lock:
+        cached_bytes = mem_cache.get(cache_key)
+        if cached_bytes is not None:
+            mem_cache.move_to_end(cache_key)
+            print(f'[+] [{rid}] Memory cache hit (instant)')
+            return cached_bytes, 'hit', None
+
+    imgio = io.BytesIO(orig_image_binary)
+    pil_image = PIL.Image.open(imgio)
+    if check_grayscale:
+        coloredness = distance_from_grayscale(pil_image)
+        print(f'[+] [{rid}] Image distance from grayscale: {coloredness}')
+        if coloredness > 1:
+            print(f'[+] [{rid}] Image already colored: {coloredness}')
+            return None, 'skipped', f'Image: {img_name}, Already colored: {coloredness} > 1'
+
+    image = np.array(pil_image)
+    image = run_inference_pipeline(rid, image, denoise, denoise_sigma, colorize, upscale, upscale_factor)
+
+    if cache:
+        try:
+            if manga_title and manga_chapter and rid not in img_name:
+                save_to_cache(manga_title, manga_chapter, img_name, image)
+                print(f'[+] [{rid}] Image cached')
+            else:
+                print(f'[-] [{rid}] Caching enabled, but manga details could not be detected, skipping')
+        except Exception as te:
+            print(f'[-] [{rid}] Error while caching: {te}')
+
+    webp_bytes = image_to_webp_bytes(image)
+    with mem_cache_lock:
+        mem_cache[cache_key] = webp_bytes
+        if len(mem_cache) > MEM_CACHE_MAX:
+            mem_cache.popitem(last=False)
+    return webp_bytes, 'miss', None
+
+
 @app.route('/')
 def index():
     return 'Manga Colorizer is Up and Running!'
 
 
+@app.route('/colorize-binary', methods=['POST'])
+def colorize_binary():
+    """Zero-base64 binary endpoint: accepts raw image bytes (or X-MC-URL) and returns raw image/webp bytes."""
+    rid = generate_random_id()
+    img_name = urllib.parse.unquote(request.headers.get('X-MC-Name', f'Image-{rid}'))
+    try:
+        img_url = request.headers.get('X-MC-URL', '')
+        img_width = _parse_int_header(request.headers.get('X-MC-Width'), -1)
+        img_height = _parse_int_header(request.headers.get('X-MC-Height'), -1)
+        colorize = _parse_bool_header(request.headers.get('X-MC-Colorize'), config.colorize)
+        upscale = _parse_bool_header(request.headers.get('X-MC-Upscale'), config.upscale)
+        denoise = _parse_bool_header(request.headers.get('X-MC-Denoise'), config.denoise)
+        denoise_sigma = _parse_int_header(request.headers.get('X-MC-Denoise-Sigma'), config.denoise_sigma)
+        upscale_factor = _parse_int_header(request.headers.get('X-MC-Upscale-Factor'), config.upscale_factor)
+        cache = _parse_bool_header(request.headers.get('X-MC-Cache'), False)
+        manga_title = urllib.parse.unquote(request.headers.get('X-MC-Title', ''))
+        manga_chapter = urllib.parse.unquote(request.headers.get('X-MC-Chapter', ''))
+
+        if denoise_sigma < 0:
+            denoise_sigma = config.denoise_sigma
+        if upscale_factor != 4:
+            upscale_factor = config.upscale_factor
+
+        check_model_availability(rid, colorize, config.colorize, 'colorize')
+        check_model_availability(rid, upscale, config.upscale, 'upscale')
+        check_model_availability(rid, denoise, config.denoise, 'denoise')
+
+        if manga_title and manga_chapter and cache and rid not in img_name:
+            cache_filename = get_cache_filename(manga_title, manga_chapter, img_name)
+            if os.path.exists(cache_filename):
+                print(f'[+] [{rid}] Retrieving cached image (binary)')
+                with open(cache_filename, 'rb') as f:
+                    return Response(f.read(), mimetype='image/webp', headers={'X-MC-Cache': 'disk', 'X-MC-Status': 'ok'})
+
+        print(f'[+] [{rid}] [bin] Requested: {img_name} ({img_width}x{img_height}) C={colorize} U={upscale}(x{upscale_factor}) D={denoise}')
+
+        raw_body = request.get_data()
+        check_grayscale = False
+        if raw_body:
+            orig_image_binary = raw_body
+        elif img_url:
+            orig_image_binary = retrieve_image_binary(rid, request, img_url)
+            check_grayscale = True
+        else:
+            return jsonify({'msg': f'Image: {img_name}, Error: Neither body nor X-MC-URL found'}), 400
+
+        webp_bytes, cache_status, skip_msg = process_image_request(
+            rid, orig_image_binary, img_name, img_width, img_height,
+            colorize, upscale, denoise, denoise_sigma, upscale_factor,
+            cache, manga_title, manga_chapter, check_grayscale=check_grayscale
+        )
+        if skip_msg is not None:
+            return Response(b'', status=204, headers={'X-MC-Status': 'skipped'})
+        return Response(webp_bytes, mimetype='image/webp', headers={'X-MC-Cache': cache_status, 'X-MC-Status': 'ok'})
+
+    except RuntimeError as e:
+        print(f'[!] [{rid}] Error: {e}')
+        handle_cuda_error(e)
+
+    return jsonify({'msg': f'Image: {img_name}, Error: Unable to colorize'}), 500
+
+
 @app.route('/colorize-image-data', methods=['POST'])
 def colorize_image_data():
     rid = generate_random_id()
+    img_name = f'Image-{rid}'
 
     try:
         req_json = request.get_json()
@@ -108,56 +260,15 @@ def colorize_image_data():
             print(f'[-] [{rid}] {msg}')
             return jsonify({'msg': f'Image: {img_name}, Error: {msg}'})
 
-        cache_key = hashlib.sha1(orig_image_binary).hexdigest() + f':{int(denoise)}:{denoise_sigma}:{int(colorize)}:{int(upscale)}:{upscale_factor}'
-        with mem_cache_lock:
-            cached_b64 = mem_cache.get(cache_key)
-            if cached_b64 is not None:
-                mem_cache.move_to_end(cache_key)
-                print(f'[+] [{rid}] Memory cache hit (instant)')
-                return jsonify({'colorImgData': cached_b64})
+        webp_bytes, _, skip_msg = process_image_request(
+            rid, orig_image_binary, img_name, img_width, img_height,
+            colorize, upscale, denoise, denoise_sigma, upscale_factor,
+            cache, manga_title, manga_chapter, check_grayscale=not img_data
+        )
+        if skip_msg is not None:
+            return jsonify({'msg': skip_msg})
 
-        imgio = io.BytesIO(orig_image_binary)
-        image = PIL.Image.open(imgio)
-        image = np.array(image)
-
-        if not img_data:
-            coloredness = distance_from_grayscale(image)
-            print(f'[+] [{rid}] Image distance from grayscale: {coloredness}')
-            if coloredness > 1:
-                print(f'[+] [{rid}] Image already colored: {coloredness}')
-                return jsonify({'msg': f'Image: {img_name}, Already colored: {coloredness} > 1'})
-
-        # Serialize GPU inference to prevent MPS/CUDA command-queue contention and shared-state races
-        # while allowing HTTP/decode/WebP-encode to run concurrently on CPU threads.
-        with inference_lock:
-            if denoise:
-                print(f'[*] [{rid}] Denoising image...')
-                image = denoise_image(rid, image, denoiser, denoise_sigma)
-
-            if colorize:
-                print(f'[*] [{rid}] Colorizing image...')
-                image = colorize_image(rid, image, colorizer)
-
-            if upscale:
-                print(f'[*] [{rid}] Upscaling image...')
-                image = upscale_image(rid, image, upscaler, upscale_factor)
-
-        if cache:
-            try:
-                if manga_title and manga_chapter and rid not in img_name:
-                    save_to_cache(manga_title, manga_chapter, img_name, image)
-                    print(f'[+] [{rid}] Imaged cached')
-                else:
-                    print(f'[-] [{rid}] Caching enabled, but manga details could not be detected, skipping')
-            except Exception as te:
-                print(f'[-] [{rid}] Error while cacheing: {te}')
-
-        result_image_data64 = image_to_base64(image)
-        with mem_cache_lock:
-            mem_cache[cache_key] = result_image_data64
-            if len(mem_cache) > MEM_CACHE_MAX:
-                mem_cache.popitem(last=False)
-        return jsonify({'colorImgData': result_image_data64})
+        return jsonify({'colorImgData': bytes_to_data_url(webp_bytes)})
 
     except RuntimeError as e:
         print(f'[!] [{rid}] Error: {e}')
@@ -246,7 +357,7 @@ def denoise_image(rid, image, denoiser, sigma):
 
 def colorize_image(rid, image, colorizer, size=0):
     start_time = time.time()
-    colorizer.set_image((image.astype('float32') / 255), size)
+    colorizer.set_image(image, size)
     colorized_image = colorizer.colorize()
     elapsed_time = time.time() - start_time
     print(f'[+] [{rid}] Colorized image {[*image.shape]}->{[*colorized_image.shape]} in {elapsed_time:.2f} seconds.')
@@ -255,7 +366,7 @@ def colorize_image(rid, image, colorizer, size=0):
 
 def upscale_image(rid, image, upscaler, factor):
     start_time = time.time()
-    upscaled_image = upscaler.upscale((image.astype('float32') / 255), factor)
+    upscaled_image = upscaler.upscale(image, factor)
     elapsed_time = time.time() - start_time
     print(f'[+] [{rid}] Upscaled image (x{factor}) {[*image.shape]}->{[*upscaled_image.shape]} in {elapsed_time:.2f} seconds.')
     return upscaled_image
@@ -268,7 +379,7 @@ denoiser = None
 inference_lock = threading.Lock()
 mem_cache = OrderedDict()
 mem_cache_lock = threading.Lock()
-MEM_CACHE_MAX = 32
+MEM_CACHE_MAX = 64
 
 def initialize_components():
     global colorizer, upscaler, denoiser
@@ -282,6 +393,20 @@ def initialize_components():
         upscaler = f_up.result() if f_up else None
         denoiser = f_den.result() if f_den else None
     print(f'[+] Components initialized in {time.time() - t0:.2f}s')
+
+
+def warmup_models():
+    """Pre-compile Metal/CUDA kernels in background so even the first manga page hits steady-state speed."""
+    if config.device not in ('mps', 'cuda'):
+        return
+    try:
+        t0 = time.time()
+        dummy = np.full((128, 128, 3), 200, dtype=np.uint8)
+        run_inference_pipeline('WARMUP', dummy, config.denoise, config.denoise_sigma,
+                               config.colorize, config.upscale, config.upscale_factor)
+        print(f'[+] GPU kernels warmed up in {time.time() - t0:.2f}s')
+    except Exception as e:
+        print(f'[-] Warmup skipped: {e}')
 
 
 if __name__ == '__main__':
@@ -344,9 +469,13 @@ if __name__ == '__main__':
     resolve_paths(config)
 
     initialize_components()
+    threading.Thread(target=warmup_models, daemon=True).start()
+
+    # Enable HTTP/1.1 keep-alive so the browser reuses a persistent connection across pages
+    WSGIRequestHandler.protocol_version = "HTTP/1.1"
 
     if config.ssl:
         context = ('ssl/server.crt', 'ssl/server.key')
-        app.run(host='0.0.0.0', port=config.port, ssl_context=context)
+        app.run(host='0.0.0.0', port=config.port, ssl_context=context, threaded=True)
     else:
-        app.run(host='0.0.0.0', port=config.port)
+        app.run(host='0.0.0.0', port=config.port, threaded=True)

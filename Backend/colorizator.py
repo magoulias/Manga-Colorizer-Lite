@@ -41,14 +41,16 @@ class AlacGANStrategy(ColorizationStrategy):
         except Exception as e:
             print(f"[-] Failed to load AlacGAN weights: {e}")
 
-    def process_image(self, image, size):
+    def process_image_tensor(self, image, size):
         target_size = size if size > 0 else self.params.image_size
         if target_size % 32 != 0: target_size = (target_size // 32) * 32
 
         processed_img, pad = resize_pad(image, target_size)
 
         with torch.inference_mode():
-            img_tensor = ToTensor()(processed_img).unsqueeze(0).to(device=self.device, dtype=self.dtype)
+            img_tensor = torch.from_numpy(np.ascontiguousarray(processed_img)).permute(2, 0, 1).unsqueeze(0).to(device=self.device, dtype=self.dtype)
+            if processed_img.dtype == np.uint8:
+                img_tensor.div_(255.0)
             hint = torch.zeros(1, 4, img_tensor.shape[2], img_tensor.shape[3], device=self.device, dtype=self.dtype)
             model_input = torch.cat([img_tensor, hint], 1)
 
@@ -60,12 +62,16 @@ class AlacGANStrategy(ColorizationStrategy):
             else:
                 fake_color, _ = self.model(model_input)
 
-            result = fake_color[0].float().permute(1, 2, 0) * 0.5 + 0.5
-            if pad[0] != 0: result = result[:-pad[0]]
-            if pad[1] != 0: result = result[:, :-pad[1]]
-            result = (result.clamp_(0, 1) * 255.0).to(torch.uint8).cpu().numpy()
+            # Stay on GPU in [0, 1] NCHW for zero-copy handoff to ESRGAN
+            result = (fake_color * 0.5 + 0.5).clamp_(0, 1)
+            if pad[0] != 0: result = result[:, :, :-pad[0], :]
+            if pad[1] != 0: result = result[:, :, :, :-pad[1]]
 
         return result
+
+    def process_image(self, image, size):
+        result = self.process_image_tensor(image, size)
+        return (result[0].float().permute(1, 2, 0) * 255.0).to(torch.uint8).cpu().numpy()
 
 
 class CycleGANStrategy(ColorizationStrategy):
@@ -150,3 +156,10 @@ class MangaColorizator:
             raise RuntimeError("Image not set. Call set_image() first.")
 
         return self.strategy.process_image(self.current_image, self.current_size)
+
+    def colorize_tensor(self):
+        if self.current_image is None:
+            raise RuntimeError("Image not set. Call set_image() first.")
+        if hasattr(self.strategy, 'process_image_tensor'):
+            return self.strategy.process_image_tensor(self.current_image, self.current_size)
+        return None

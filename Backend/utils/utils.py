@@ -53,15 +53,20 @@ def resize_pad(img, size = 256):
 
     return img[:, :, :1], pad
 
-def image_to_base64(img, format="WEBP"):
+def image_to_webp_bytes(img, format="WEBP"):
     buffered = io.BytesIO()
     img_pil = PIL.Image.fromarray(img)
     if format.upper() == "WEBP":
         img_pil.save(buffered, format="WEBP", quality=88, method=0)
     else:
         img_pil.save(buffered, format=format)
-    img_byte = buffered.getvalue()
-    return f"data:image/{format.lower()};base64," + base64.b64encode(img_byte).decode('utf-8')
+    return buffered.getvalue()
+
+def bytes_to_data_url(img_bytes, format="WEBP"):
+    return f"data:image/{format.lower()};base64," + base64.b64encode(img_bytes).decode('utf-8')
+
+def image_to_base64(img, format="WEBP"):
+    return bytes_to_data_url(image_to_webp_bytes(img, format=format), format=format)
 
 def load_image_as_base64(filepath, format="WEBP"):
     with open(filepath, "rb") as img_file:

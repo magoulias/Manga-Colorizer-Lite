@@ -35,11 +35,9 @@ class ESRGANStrategy(UpscalingStrategy):
         except Exception as e:
             print(f"[-] Failed to load ESRGAN weights: {e}")
 
-    def upscale(self, image, factor):
+    def upscale_tensor(self, inp, factor):
         with torch.inference_mode():
-            img_tensor = torch.from_numpy(np.ascontiguousarray(image)).to(device=self.device, dtype=self.dtype)
-            inp = img_tensor.permute(2, 0, 1).unsqueeze(0)
-
+            inp = inp.to(device=self.device, dtype=self.dtype)
             if self.params.tile_size > 0:
                 result = tile_process(
                     self.model,
@@ -59,6 +57,14 @@ class ESRGANStrategy(UpscalingStrategy):
             result = result.permute(1, 2, 0).cpu().numpy()
 
         return result
+
+    def upscale(self, image, factor):
+        with torch.inference_mode():
+            img_tensor = torch.from_numpy(np.ascontiguousarray(image)).to(device=self.device, dtype=self.dtype)
+            if image.dtype == np.uint8:
+                img_tensor.div_(255.0)
+            inp = img_tensor.permute(2, 0, 1).unsqueeze(0)
+        return self.upscale_tensor(inp, factor)
 
 
 class GigaGANStrategy(UpscalingStrategy):
@@ -131,3 +137,8 @@ class MangaUpscaler:
             image = image[:, :, :3]
 
         return self.strategy.upscale(image, factor)
+
+    def upscale_tensor(self, tensor, factor):
+        if hasattr(self.strategy, 'upscale_tensor'):
+            return self.strategy.upscale_tensor(tensor, factor)
+        return None

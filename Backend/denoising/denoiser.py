@@ -63,9 +63,7 @@ class FFDNetDenoiser:
             imorig = cv2.resize(imorig, (int(imorig.shape[1] / ratio), int(imorig.shape[0] / ratio)), interpolation = cv2.INTER_AREA)
 
         imorig = imorig.transpose(2, 0, 1)
- 
-        if (imorig.max() > 1.2):
-            imorig = normalize(imorig)
+        needs_norm = (imorig.dtype == np.uint8) or (imorig.max() > 1.2)
         imorig = np.expand_dims(imorig, 0)
 
         # Handle odd sizes
@@ -82,6 +80,8 @@ class FFDNetDenoiser:
 
         with torch.inference_mode():
             imnoisy = torch.from_numpy(np.ascontiguousarray(imorig)).to(device=self.torch_device, dtype=self.dtype)
+            if needs_norm:
+                imnoisy.div_(255.0)
             nsigma = torch.tensor([cur_sigma], device=self.torch_device, dtype=self.dtype)
 
             # Estimate noise and subtract it from the input image
@@ -93,6 +93,7 @@ class FFDNetDenoiser:
             if expanded_w:
                 outim = outim[:, :, :, :-1]
 
-            outim = outim.float().cpu()
-        
-        return variable_to_cv2_image(outim)
+            # Convert to uint8 on GPU for 4x smaller GPU->CPU transfer
+            outim = (outim.squeeze(0).float() * 255.0).round().to(torch.uint8).permute(1, 2, 0).cpu().numpy()
+
+        return outim

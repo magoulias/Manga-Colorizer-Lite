@@ -1,30 +1,42 @@
 'use strict';
 if (window.injectedMC !== 1) {
     window.injectedMC = 1;
-    console.log('[MC] Starting context script');
+    console.log('[MC] Starting content script');
 
     // Dynamic private variables
     var activeFetches = 0;
     var isSelecting = false;
+    var scanTimer = null;
+    var lastScrollScan = 0;
+    var cachedSettings = null;
+    var binarySupport = new Map(); // apiURL -> boolean (auto-fallback for older servers)
+    var decodedImgs = new WeakSet();
 
     // Configuration variables
-    var apiURL = ''
-    var maxActiveFetches = 1;  // Number of images to request and process parallely
-    var colorTolerance = 30;  // MSE Cutoff check for an already-colored image
-    var colorStride = 4;  // Skip every this many rows and columns pixels for MSE calculation
+    var apiURL = '';
+    var maxActiveFetches = 2;  // Pipeline: 1 on GPU + 1 uploading/decoding
+    var colorTolerance = 30;   // MSE Cutoff check for an already-colored image
+    var colorStride = 4;       // Retained for config compatibility
 
-    var cache = false  // Saves and gets images to and from server if site config set in siteConfig.json
-    var denoise = true  // Denoises (remove unnecessary details) the image before processing
-    var colorize = true  // Colorizes the image
-    var upscale = true  // Upscale the image using super-resolution
-    var upscaleFactor = 4  // Image upscale factor x2 or x4
-    var denoiseSigma = 25  // Expected noise in image, basically blur strength
+    var cache = false;
+    var denoise = true;
+    var colorize = true;
+    var upscale = true;
+    var upscaleFactor = 4;
+    var denoiseSigma = 25;
 
-    var showOriginal = false  // Shows original image, if processed (colorized)
-    var showColorized = true  // Shows processed image, if processed (colorized)
+    var showOriginal = false;
+    var showColorized = true;
 
-    var siteConfigFile = 'siteConfig.json'  // Manga detail selector queries for organized caching
-    let siteConfigurations = null;  // siteConfig.json is loaded in this variable
+    var siteConfigFile = 'siteConfig.json';
+    let siteConfigurations = null;
+
+    const STORAGE_KEYS = [
+        "websites", "profiles", "autoServer", "apiURL", "maxActiveFetches",
+        "showOriginal", "showColorized", "cache", "denoise", "colorize",
+        "upscale", "denoiseSigma", "upscaleFactor", "colorTolerance",
+        "colorStride", "minImgHeight", "minImgWidth"
+    ];
 
     // ---- Initialization functions ----
     function fetchSiteConfigurations() {
@@ -32,8 +44,9 @@ if (window.injectedMC !== 1) {
             .then(response => response.json());
     }
     fetchSiteConfigurations().then(config => {
-        siteConfigurations = config
-        console.log('[MC] Sites configuration loaded')
+        siteConfigurations = config;
+        console.log('[MC] Sites configuration loaded');
+        scheduleScan(10);
     });
 
     function injectCSS() {
@@ -53,11 +66,30 @@ if (window.injectedMC !== 1) {
     }
     injectCSS();
 
+    // Keep settings cached in memory instead of hitting browser.storage.local on every DOM mutation
+    browser.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local' || !cachedSettings) return;
+        for (const [k, { newValue }] of Object.entries(changes)) {
+            cachedSettings[k] = newValue;
+        }
+        if (changes.apiURL || changes.profiles || changes.autoServer) {
+            apiCache = { at: 0, url: '' };
+        }
+        scheduleScan(50);
+    });
+
+    async function getSettings() {
+        if (cachedSettings) return cachedSettings;
+        cachedSettings = await browser.storage.local.get(STORAGE_KEYS);
+        return cachedSettings;
+    }
 
     // ---- Utility functions ----
-    String.prototype.rsplit = function(sep, maxSplit) {
-        const split = this.split(sep);
-        return maxSplit ? [ split.slice(0, -maxSplit).join(sep) ].concat(split.slice(-maxSplit)) : split;
+    if (!String.prototype.rsplit) {
+        String.prototype.rsplit = function(sep, maxSplit) {
+            const split = this.split(sep);
+            return maxSplit ? [ split.slice(0, -maxSplit).join(sep) ].concat(split.slice(-maxSplit)) : split;
+        };
     }
 
     function parseQuery(queryString, doc = document) {
@@ -97,231 +129,295 @@ if (window.injectedMC !== 1) {
         }
     }
 
-    const maxDistFromGray = (index, ctx) => {
-        const bpp = 4 // Bytes per pixel = number of channels (RGBA)
-        const rows = ctx.canvas.height - colorStride * 2;
-        const cols = ctx.canvas.width - colorStride * 2;
-        // Skip first and last colorStride rows and columns when getting data
-        const imageData = ctx.getImageData(colorStride, colorStride, cols, rows);
-        const rowStride = colorStride + 1;
-        const rowBytes = cols * bpp;
-        const pxStride = bpp * (colorStride + 1);
-        var maxDist = 0;
-        for (let row = 0; row < rows; row += rowStride) {
-            const rowStart = row * rowBytes;
-            const rowEnd = rowStart + rowBytes;
-            for (let i = rowStart; i < rowEnd; i += pxStride) {
-                const red = imageData.data[i];
-                const green = imageData.data[i + 1];
-                const blue = imageData.data[i + 2];
-                maxDist = Math.max(Math.abs(red-blue), Math.abs(red-green), Math.abs(blue-green), maxDist)
+    // Draw image into a canvas capped at 1200px when denoise/colorize is on (matches FFDNet's internal 1200px cap)
+    const canvasFromImg = (img) => {
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (denoise || colorize) {
+            const maxDim = Math.max(w, h);
+            if (maxDim > 1200) {
+                const scale = 1200 / maxDim;
+                w = Math.round(w * scale);
+                h = Math.round(h * scale);
             }
         }
-        console.log(`[MC] [${index}] Max distance from gray: ${maxDist}`);
-        return maxDist;
-    }
-
-    const canvasContextFromImg = (img) => {
-        const imgCanvas = document.createElement("canvas");
-        imgCanvas.width = img.width;
-        imgCanvas.height = img.height;
-
-        const imgContext = imgCanvas.getContext("2d", { willReadFrequently: true });
-        imgContext.drawImage(img, 0, 0, imgCanvas.width, imgCanvas.height);
-        return imgContext
-    }
-
-    // ColorStride may be added in this, if needed
-    const grayscaleMSE = (index, ctx, adjustColorBias = true) => {
-        const thumbFactor = 4
-        const thumbWidth = Math.floor(ctx.canvas.width / thumbFactor)
-        const thumbHeight = Math.floor(ctx.canvas.height / thumbFactor)
-        const thumbCanvas = document.createElement('canvas');
-        const thumbCtx = thumbCanvas.getContext('2d');
-        thumbCanvas.width = thumbWidth;
-        thumbCanvas.height = thumbHeight;
-
-        let imageData;
-        try {
-            thumbCtx.drawImage(ctx.canvas, 0, 0, thumbWidth, thumbHeight);
-            imageData = thumbCtx.getImageData(0, 0, thumbWidth, thumbHeight);
-        } catch (insecureError) {
-            console.log(`[MC] [${index}] isGrayscale check error: ${insecureError}, falling back to isColoredContext`);
-            return maxDistFromGray(index, ctx) < colorTolerance
-        }
-        const data = imageData.data;
-        let bias = [0, 0, 0];
-        if (adjustColorBias) {
-            let sumR = 0, sumG = 0, sumB = 0;
-            for (let i = 0; i < data.length; i += 4) {
-                sumR += data[i];
-                sumG += data[i + 1];
-                sumB += data[i + 2];
-            }
-            const meanR = sumR / (data.length / 4);
-            const meanG = sumG / (data.length / 4);
-            const meanB = sumB / (data.length / 4);
-            const overallMean = (meanR + meanG + meanB) / 3;
-            bias = [meanR - overallMean, meanG - overallMean, meanB - overallMean];
-        }
-
-        let SSE = 0;   // Sum of Squared Errors (SSE)
-        const width = thumbCanvas.width;
-        const height = thumbCanvas.height;
-        for (let y = 0; y < height; y += 1) {
-            for (let x = 0; x < width; x += 1) {
-                const index = (y * width + x) * 4;
-                const pixel = [data[index], data[index + 1], data[index + 2]];
-                const mu = (pixel[0] + pixel[1] + pixel[2]) / 3;
-                for (let j = 0; j < 3; j++) {
-                    const delta = pixel[j] - mu - bias[j];
-                    SSE += delta * delta;
-                }
-            }
-        }
-
-        // Mean Squared Error (MSE)
-        const totalPixels = (thumbWidth * thumbHeight);
-        const MSE = SSE / totalPixels;
-
-        console.log(`[MC] [${index}] MSE for grayscale check: ${MSE.toFixed(3)}`);
-        return MSE;
+        const imgCanvas = document.createElement('canvas');
+        imgCanvas.width = w;
+        imgCanvas.height = h;
+        const imgContext = imgCanvas.getContext('2d', { willReadFrequently: false });
+        imgContext.drawImage(img, 0, 0, w, h);
+        return imgCanvas;
     };
 
+    // Single-pass thumbnail grayscale check (<1ms, avoids full-res 4MB getImageData main-thread stall)
+    const analyzeGrayscale = (index, srcCanvas) => {
+        const maxThumb = 220;
+        const scale = Math.min(1, maxThumb / Math.max(srcCanvas.width, srcCanvas.height));
+        const thumbWidth = Math.max(1, Math.floor(srcCanvas.width * scale));
+        const thumbHeight = Math.max(1, Math.floor(srcCanvas.height * scale));
 
-    // ---- API functions and helpers ----
-    async function fetchColorizedImg(index, url, options, img, imgName) {
-    console.log(`[MC] [${index}] Fetching: ${imgName}`);
-    const savedSrc = img.src
-    return fetch(url, options)
-        .then(response => {
-            if (!response.ok)
-                return response.text().then(text => { throw text })
-            else
-                return response.json()
-        })
-        .then(json => {
-            if (json.msg)
-                console.log(`[MC] [${index}] Message: ${json.msg}`);
-            if (json.colorImgData) {
-                if(img.src != savedSrc){
-                    console.log(`[MC] [${index}] Image src changed while request was in progress, invalidating...`)
-                    img.removeAttribute('data-is-processed')
-                    return;
-                }
-                const imgClone = img.cloneNode(true);
-                img.dataset.isColored = true;
-                img.dataset.isProcessed = true;
-                imgClone.dataset.isCloned = true;
+        const thumbCanvas = document.createElement('canvas');
+        thumbCanvas.width = thumbWidth;
+        thumbCanvas.height = thumbHeight;
+        const thumbCtx = thumbCanvas.getContext('2d', { willReadFrequently: true });
+        thumbCtx.drawImage(srcCanvas, 0, 0, thumbWidth, thumbHeight);
 
-                img.src = json.colorImgData;
-                if (img.dataset?.src) img.dataset.src = '';
-                if (img.srcset) img.srcset = '';
+        const data = thumbCtx.getImageData(0, 0, thumbWidth, thumbHeight).data;
+        const pixelCount = thumbWidth * thumbHeight;
+        let sumR = 0, sumG = 0, sumB = 0;
+        let maxDist = 0;
 
-                img.parentNode.insertBefore(imgClone, img.nextSibling);
+        for (let i = 0; i < data.length; i += 4) {
+            const r = data[i], g = data[i + 1], b = data[i + 2];
+            sumR += r; sumG += g; sumB += b;
+            const d = Math.max(Math.abs(r - b), Math.abs(r - g), Math.abs(b - g));
+            if (d > maxDist) maxDist = d;
+        }
 
-                img.dataset.inView = img.style.display !== 'none'
-                imgClone.dataset.inView = imgClone.style.display !== 'none'
+        const meanR = sumR / pixelCount;
+        const meanG = sumG / pixelCount;
+        const meanB = sumB / pixelCount;
+        const overallMean = (meanR + meanG + meanB) / 3;
+        const biasR = meanR - overallMean;
+        const biasG = meanG - overallMean;
+        const biasB = meanB - overallMean;
 
-                observeImageChanges(img, imgClone);
+        let sse = 0;
+        for (let i = 0; i < data.length; i += 4) {
+            const r = data[i], g = data[i + 1], b = data[i + 2];
+            const mu = (r + g + b) / 3;
+            const dr = r - mu - biasR;
+            const dg = g - mu - biasG;
+            const db = b - mu - biasB;
+            sse += dr * dr + dg * dg + db * db;
+        }
 
-                console.log(`[MC] [${index}] Processed: ${imgName}`);
-                toggleImageVisibility(showOriginal, showColorized)
+        const mse = sse / pixelCount;
+        console.log(`[MC] [${index}] Grayscale check: MSE=${mse.toFixed(2)}, maxDist=${maxDist}`);
+        return { mse, maxDist };
+    };
+
+    // Off-main-thread WebP Blob encoding (5-10x smaller & much faster than synchronous PNG toDataURL)
+    const canvasToUploadBlob = (canvas) => new Promise((resolve) => {
+        canvas.toBlob((blob) => {
+            if (blob && blob.type === 'image/webp') {
+                resolve(blob);
+            } else {
+                canvas.toBlob((jpgBlob) => resolve(jpgBlob || blob), 'image/jpeg', 0.95);
             }
-        })
-        .catch(error => {
-            console.log(`[MC] [${index}] Fetch error: ${error}`);
-            // Let a failed page be retried a few times (server hiccup, dropped connection) instead of staying gray forever
-            const tries = (Number(img.dataset.mcTries) || 0) + 1;
-            img.dataset.mcTries = tries;
+        }, 'image/webp', 0.95);
+    });
+
+    const blobToDataURL = (blob) => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+    });
+
+    function applyColorizedSource(index, img, savedSrc, newSrc, imgName, isObjectUrl) {
+        if (img.src !== savedSrc) {
+            console.log(`[MC] [${index}] Image src changed while request was in progress, invalidating...`);
+            if (isObjectUrl) URL.revokeObjectURL(newSrc);
             img.removeAttribute('data-is-processed');
-            if (tries < 4) {
-                img.dataset.mcRetryAt = Date.now() + 3000 * tries;
-                setTimeout(colorizeMangaEventHandler, 3000 * tries + 50);
-            }
-        });
+            return;
+        }
+        const imgClone = img.cloneNode(true);
+        img.dataset.isColored = true;
+        img.dataset.isProcessed = true;
+        imgClone.dataset.isCloned = true;
+
+        if (img._mcObjectUrl) {
+            URL.revokeObjectURL(img._mcObjectUrl);
+        }
+        if (isObjectUrl) {
+            img._mcObjectUrl = newSrc;
+        }
+
+        img.src = newSrc;
+        if (img.dataset?.src) img.dataset.src = '';
+        if (img.srcset) img.srcset = '';
+
+        img.parentNode.insertBefore(imgClone, img.nextSibling);
+
+        img.dataset.inView = img.style.display !== 'none';
+        imgClone.dataset.inView = imgClone.style.display !== 'none';
+
+        observeImageChanges(img, imgClone);
+
+        console.log(`[MC] [${index}] Processed: ${imgName}`);
+        toggleImageVisibility(showOriginal, showColorized);
     }
 
-    const setColoredOrFetch = (index, img, imgName, apiURL, force, imgContext, mangaProps) => {
+    function scheduleRetry(index, img, error) {
+        console.log(`[MC] [${index}] Fetch error: ${error}`);
+        const tries = (Number(img.dataset.mcTries) || 0) + 1;
+        img.dataset.mcTries = tries;
+        img.removeAttribute('data-is-processed');
+        if (tries < 4) {
+            img.dataset.mcRetryAt = Date.now() + 3000 * tries;
+            setTimeout(() => scheduleScan(10), 3000 * tries + 50);
+        }
+    }
+
+    // ---- API functions and helpers ----
+    async function sendColorizeRequest(index, img, imgName, apiURL, canSendData, srcCanvas, postMeta) {
+        const savedSrc = img.src;
+        const useBinary = binarySupport.get(apiURL) !== false;
+        let uploadBlob = null;
+
+        if (canSendData && srcCanvas) {
+            uploadBlob = await canvasToUploadBlob(srcCanvas);
+        }
+
+        if (useBinary) {
+            try {
+                const headers = {
+                    'ngrok-skip-browser-warning': '1',
+                    'X-MC-Name': encodeURIComponent(imgName),
+                    'X-MC-URL': postMeta.imgURL,
+                    'X-MC-Width': String(postMeta.imgWidth),
+                    'X-MC-Height': String(postMeta.imgHeight),
+                    'X-MC-Cache': String(postMeta.cache),
+                    'X-MC-Denoise': String(postMeta.denoise),
+                    'X-MC-Colorize': String(postMeta.colorize),
+                    'X-MC-Upscale': String(postMeta.upscale),
+                    'X-MC-Denoise-Sigma': String(postMeta.denoiseSigma),
+                    'X-MC-Upscale-Factor': String(postMeta.upscaleFactor),
+                    'X-MC-Title': encodeURIComponent(postMeta.mangaTitle || ''),
+                    'X-MC-Chapter': encodeURIComponent(postMeta.mangaChapter || ''),
+                };
+                if (uploadBlob) {
+                    headers['Content-Type'] = uploadBlob.type || 'application/octet-stream';
+                }
+
+                console.log(`[MC] [${index}] Fetching (binary): ${imgName}`);
+                const response = await fetch(new URL('colorize-binary', apiURL).toString(), {
+                    method: 'POST',
+                    headers,
+                    body: uploadBlob || undefined,
+                });
+
+                if (response.status === 404 || response.status === 405) {
+                    // Older remote/Kaggle backend without /colorize-binary: fall back seamlessly
+                    binarySupport.set(apiURL, false);
+                } else if (response.status === 204) {
+                    img.dataset.isColored = true;
+                    img.dataset.isProcessed = true;
+                    console.log(`[MC] [${index}] Skipped by server (already colored): ${imgName}`);
+                    return;
+                } else if (!response.ok) {
+                    throw new Error(await response.text());
+                } else {
+                    binarySupport.set(apiURL, true);
+                    const outBlob = await response.blob();
+                    const objUrl = URL.createObjectURL(outBlob);
+                    applyColorizedSource(index, img, savedSrc, objUrl, imgName, true);
+                    return;
+                }
+            } catch (error) {
+                if (binarySupport.get(apiURL) !== false) {
+                    scheduleRetry(index, img, error);
+                    return;
+                }
+            }
+        }
+
+        // Legacy JSON/base64 fallback for older servers
+        try {
+            const postData = { ...postMeta };
+            if (uploadBlob) {
+                postData.imgData = await blobToDataURL(uploadBlob);
+            } else if (canSendData && srcCanvas) {
+                postData.imgData = srcCanvas.toDataURL('image/png');
+            }
+
+            console.log(`[MC] [${index}] Fetching (json): ${imgName}`);
+            const response = await fetch(new URL('colorize-image-data', apiURL).toString(), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'ngrok-skip-browser-warning': '1'
+                },
+                body: JSON.stringify(postData)
+            });
+
+            if (!response.ok) {
+                throw new Error(await response.text());
+            }
+            const json = await response.json();
+            if (json.msg) console.log(`[MC] [${index}] Message: ${json.msg}`);
+            if (json.colorImgData) {
+                applyColorizedSource(index, img, savedSrc, json.colorImgData, imgName, false);
+            }
+        } catch (error) {
+            scheduleRetry(index, img, error);
+        }
+    }
+
+    const setColoredOrFetch = (index, img, imgName, apiURL, force, srcCanvas, mangaProps) => {
         var canSendData = true;
         try {
-            const grayMse = grayscaleMSE(index, imgContext);
-            const grayDist = maxDistFromGray(index, imgContext);
-
+            const { mse: grayMse, maxDist: grayDist } = analyzeGrayscale(index, srcCanvas);
             const ct = colorTolerance;
-            if (!force && (grayMse >= ct*10 || (grayMse >= ct && grayDist!=0))) {
+            if (!force && (grayMse >= ct * 10 || (grayMse >= ct && grayDist !== 0))) {
                 img.dataset.isColored = true;
                 img.dataset.isProcessed = true;
                 console.log(`[MC] [${index}] Already colored: ${imgName}`);
                 return 1;
             }
-        } catch(eIsColor) {
-            canSendData = false
-            if (!eIsColor.message.startsWith("Failed to execute 'getImageData'")) {
+        } catch (eIsColor) {
+            canSendData = false;
+            if (!eIsColor.message.startsWith("Failed to execute 'getImageData'") && !eIsColor.message.includes('tainted') && !eIsColor.message.includes('insecure')) {
                 console.log(`[MC] [${index}] Colorized context error: ${eIsColor}`);
                 return 0;
             }
         }
 
-        const isAnimated = img.src.includes('animation')
+        const isAnimated = img.src.includes('animation');
         if (force || activeFetches < maxActiveFetches) {
             activeFetches += 1;
             img.dataset.isProcessed = true;
-            const postData = {
+            const postMeta = {
                 imgName: imgName,
                 imgURL: img.src,
-                imgWidth: img.width,
-				imgHeight: img.height,
-				cache: cache && !isAnimated,
-				denoise: denoise,
-				colorize: colorize,
-				upscale: upscale && !isAnimated,
-				denoiseSigma: Number(denoiseSigma),
-				upscaleFactor: Number(upscaleFactor),
-
-				mangaTitle: mangaProps.title,
-				mangaChapter: mangaProps.chapter,
-            }
-
-            console.log(`[MC] [${index}] Sending: `, postData);
-
-            if (canSendData)
-                postData.imgData = imgContext.canvas.toDataURL("image/png");
-
-            const options = {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'ngrok-skip-browser-warning': '1'  // skips ngrok's "Visit Site" interstitial
-                },
-                body: JSON.stringify(postData)
+                imgWidth: srcCanvas.width,
+                imgHeight: srcCanvas.height,
+                cache: cache && !isAnimated,
+                denoise: denoise,
+                colorize: colorize,
+                upscale: upscale && !isAnimated,
+                denoiseSigma: Number(denoiseSigma),
+                upscaleFactor: Number(upscaleFactor),
+                mangaTitle: mangaProps.title,
+                mangaChapter: mangaProps.chapter,
             };
 
-            fetchColorizedImg(index, new URL('colorize-image-data', apiURL).toString(), options, img, imgName)
+            sendColorizeRequest(index, img, imgName, apiURL, canSendData, srcCanvas, postMeta)
                 .finally(() => {
                     activeFetches -= 1;
-                    if(!force) colorizeMangaEventHandler();
+                    if (!force) scheduleScan(0);
                 });
-            return 3
+            return 3;
         } else {
             return 2;
         }
-    }
+    };
 
     const colorizeImg = (index, img, apiURL, force, mangaProps) => {
         if (apiURL) try {
-            const imageName = mangaProps.altText ? img.alt : ''
+            const imageName = mangaProps.altText ? img.alt : '';
             const imgName = imageName || (img.src || img.dataset?.src || '').rsplit('/', 1)[1];
             if (imgName) {
-                let imgContext = canvasContextFromImg(img);
-                return setColoredOrFetch(index, img, imgName, apiURL, force, imgContext, mangaProps);
+                const srcCanvas = canvasFromImg(img);
+                return setColoredOrFetch(index, img, imgName, apiURL, force, srcCanvas, mangaProps);
             }
             return 0;
-        } catch(e) {
-            console.log(`[MC] [${index}] Colorize image error: ${e}`)
+        } catch (e) {
+            console.log(`[MC] [${index}] Colorize image error: ${e}`);
             return 0;
         }
-    }
+    };
 
     // ---- Select mode functions ----
     function enterSelectMode() {
@@ -333,12 +429,11 @@ if (window.injectedMC !== 1) {
     }
 
     function isValidImageElement(element) {
-        return element.tagName.toLowerCase() === 'img' && !element.dataset.isCloned
+        return element.tagName.toLowerCase() === 'img' && !element.dataset.isCloned;
     }
 
     function highlightImage(event) {
         if (!isSelecting) return;
-
         const element = event.target;
         if (isValidImageElement(element)) {
             element.classList.add('highlight');
@@ -347,7 +442,6 @@ if (window.injectedMC !== 1) {
 
     function removeHighlight(event) {
         if (!isSelecting) return;
-
         const element = event.target;
         if (isValidImageElement(element)) {
             element.classList.remove('highlight');
@@ -377,7 +471,7 @@ if (window.injectedMC !== 1) {
         document.removeEventListener('click', selectImage);
 
         browser.runtime.sendMessage({ action: "exitSelectMode" });
-        console.log('[MC] Exited select mode')
+        console.log('[MC] Exited select mode');
     }
 
     function removeAllHighlights() {
@@ -388,19 +482,17 @@ if (window.injectedMC !== 1) {
     }
 
     function colorizeSingleImage(img) {
-        console.log('[MC] Force colorize: ', img.src)
+        console.log('[MC] Force colorize: ', img.src);
 
         const imgSrc = img.src;
         const imgs = document.querySelectorAll(`img[src="${imgSrc}"]`);
         imgs.forEach((imgElement) => {
-            if(imgElement.dataset.isCloned){
+            if (imgElement.dataset.isCloned) {
                 imgElement.remove();
             }
-            if(imgElement.dataset.isProcessed){
+            if (imgElement.dataset.isProcessed) {
                 imgElement.removeAttribute('data-is-colored');
-            }
-            if(imgElement.dataset.isProcessed){
-                console.log('[MC] A colorized image is being re-colorized')
+                console.log('[MC] A colorized image is being re-colorized');
                 imgElement.removeAttribute('data-is-processed');
             }
         });
@@ -409,11 +501,11 @@ if (window.injectedMC !== 1) {
         const config = siteConfigurations[site];
         const title = site ? parseQuery(config.titleQuery) : '';
         const chapter = site ? parseQuery(config.chapterQuery) : '';
-        const pageNameFromAltText = site ? config.useAltTextAsImageName : false
+        const pageNameFromAltText = site ? config.useAltTextAsImageName : false;
 
-        const mangaProps = {title: title, chapter: chapter, altText: pageNameFromAltText}
+        const mangaProps = { title: title, chapter: chapter, altText: pageNameFromAltText };
         let status = colorizeImg(0, img, apiURL, true, mangaProps);
-        console.log('[MC] Force colorization status: ', status)
+        console.log('[MC] Force colorization status: ', status);
     }
 
     // ---- Extension interface functions ----
@@ -431,98 +523,117 @@ if (window.injectedMC !== 1) {
         }
         return result.apiURL;
     }
-    const siteMatches = (entry, url) => {
+    const siteMatches = (entry) => {
         const [h, ...p] = entry.trim().split('/');
         return !!h && (location.hostname === h || location.hostname.endsWith('.' + h)) && location.pathname.startsWith('/' + p.join('/'));
     };
 
-    const colorizeMangaEventHandler = (event=null) => {
+    function scheduleScan(delayMs = 100) {
+        if (scanTimer !== null) return;
+        scanTimer = setTimeout(() => {
+            scanTimer = null;
+            colorizeMangaEventHandler();
+        }, delayMs);
+    }
+
+    const colorizeMangaEventHandler = async () => {
         try {
-            browser.storage.local.get(["websites", "profiles", "autoServer", "apiURL", "maxActiveFetches", "showOriginal", "showColorized", "cache", "denoise", "colorize", "upscale", "denoiseSigma", "upscaleFactor",
-                "colorTolerance", "colorStride", "minImgHeight", "minImgHeight"], async (result) => {
-                // Whitelist: do nothing on a site the user hasn't enabled (also covers sites removed after injection)
-                if (!(result.websites || '').split(/[\n,\s]+/).some(e => siteMatches(e))) return;
-                apiURL = await resolveApi(result);
-                if (apiURL && siteConfigurations) {
-                    maxActiveFetches = Number(result.maxActiveFetches || "2")
-                    // defaults apply until the popup has saved a value (a fresh install has none)
-                    showOriginal = result.showOriginal ?? false
-                    showColorized = result.showColorized ?? true
+            const result = await getSettings();
+            // Whitelist: do nothing on a site the user hasn't enabled (also covers sites removed after injection)
+            if (!(result.websites || '').split(/[\n,\s]+/).some(e => siteMatches(e))) return;
+            apiURL = await resolveApi(result);
+            if (!apiURL || !siteConfigurations) return;
 
-                    cache = result.cache ?? false
-                    denoise = result.denoise ?? true
-                    colorize = result.colorize ?? true
-                    upscale = result.upscale ?? true
-                    denoiseSigma = result.denoiseSigma || "25"
-                    upscaleFactor = "4"  // x2 is broken in the model code, always use x4
+            maxActiveFetches = Number(result.maxActiveFetches || "2");
+            showOriginal = result.showOriginal ?? false;
+            showColorized = result.showColorized ?? true;
 
-                    const storedColorTolerance = result.colorTolerance;
-                    const storedColorStride = result.colorStride;
-                    const minImgHeight = Math.min(result.minImgHeight || 200, window.innerHeight/2);
-                    const minImgWidth = Math.min(result.minImgWidth || 400, window.innerWidth/2);
+            cache = result.cache ?? false;
+            denoise = result.denoise ?? true;
+            colorize = result.colorize ?? true;
+            upscale = result.upscale ?? true;
+            denoiseSigma = result.denoiseSigma || "25";
+            upscaleFactor = "4";  // x2 is broken in the model code, always use x4
 
-                    if (storedColorTolerance > -1) colorTolerance = storedColorTolerance;
-                    if (storedColorStride > -1) colorStride = storedColorStride;
+            const storedColorTolerance = result.colorTolerance;
+            const storedColorStride = result.colorStride;
+            const minImgHeight = Math.min(result.minImgHeight || 200, window.innerHeight / 2);
+            const minImgWidth = Math.min(result.minImgWidth || 400, window.innerWidth / 2);
 
-                    const site = Object.keys(siteConfigurations).find(site => window.location.hostname.includes(site));
-                    const config = siteConfigurations[site];
-                    const title = site ? parseQuery(config.titleQuery) : '';
-                    const chapter = site ? parseQuery(config.chapterQuery) : '';
-                    const pageNameFromAltText = site ? config.useAltTextAsImageName : false
+            if (storedColorTolerance > -1) colorTolerance = storedColorTolerance;
+            if (storedColorStride > -1) colorStride = storedColorStride;
 
-                    console.log(`[MC] Website: ${site}, Title: ${title}, Chapter: ${chapter}`)
-                    console.log('[MC] Scanning images...')
-                    toggleImageVisibility(showOriginal, showColorized)
+            const site = Object.keys(siteConfigurations).find(site => window.location.hostname.includes(site));
+            const config = siteConfigurations[site];
+            const title = site ? parseQuery(config.titleQuery) : '';
+            const chapter = site ? parseQuery(config.chapterQuery) : '';
+            const pageNameFromAltText = site ? config.useAltTextAsImageName : false;
 
-                    let total = 0;
-                    let skipped = 0;
-                    let colored = 0;
-                    let failed = 0;
-                    let awaited = 0;
-                    let processing = 0;
+            toggleImageVisibility(showOriginal, showColorized);
 
-                    const images = document.querySelectorAll('img');
-                    total= images.length;
-                    // Native lazy images only load near the viewport; load them all so the rest of the chapter is colored while you read
-                    images.forEach(img => { if (img.loading === 'lazy') img.loading = 'eager'; });
+            let total = 0;
+            let skipped = 0;
+            let colored = 0;
+            let failed = 0;
+            let awaited = 0;
+            let processing = 0;
 
-                    // Closest-ahead first: the page being read, then the ones below it, then any already scrolled past
-                    const top = (img) => img.getBoundingClientRect().top;
-                    const order = (img) => { const t = top(img); return t > -img.height ? t : 1e9 - t; };
-                    const ordered = [...images].map((img, index) => ({ img, index })).sort((a, b) => order(a.img) - order(b.img));
+            const images = document.querySelectorAll('img');
+            total = images.length;
 
-                    ordered.forEach(({ img, index }) => {
-                        if (img.dataset.isCloned) {
-                            return  // continue
-                        } else if (img.dataset.isProcessed && img.dataset.isColored) {
-                            colored++
-                        } else if(img.dataset.isProcessed && !img.dataset.isColored){
-                            failed++
-                        } else if (img.dataset.isProcessed){
-                            processing++
-                        } else if (!img.complete || !img.src) {
-                            img.addEventListener('load', colorizeMangaEventHandler, { passive: true });
-                            total--
-                        } else if (img.width > 0 && img.width < minImgWidth || img.height > 0 && img.height < minImgHeight) {
-                            skipped++
-                        } else if (Number(img.dataset.mcTries) >= 4) {
-                            failed++
-                        } else if (Date.now() < Number(img.dataset.mcRetryAt || 0) || activeFetches >= maxActiveFetches){
-                            awaited++
-                        } else {
-                            const mangaProps = {title: title, chapter: chapter, altText: pageNameFromAltText}
-                            let status = colorizeImg(index, img, apiURL, false, mangaProps);
-                            switch(status){
-                                case 0: failed++; break;
-                                case 1: colored++; break;
-                                case 2: awaited++; break;
-                                case 3: processing++; break;
-                            }
-                        }
-                    });
-                    console.log(`[MC] Report: Processing=${processing} Success=${colored} Skipped=${skipped} Failed=${failed} Awaited=${awaited} Total=${total}`)
+            // Closest-ahead first: the page being read, then lookahead pages below it, then any scrolled past
+            const order = (img) => {
+                const rect = img.getBoundingClientRect();
+                return rect.bottom > 0 ? rect.top : 1e9 - rect.top;
+            };
+            const ordered = [...images].map((img, index) => ({ img, index })).sort((a, b) => order(a.img) - order(b.img));
+
+            // Proactively eager-load chapter images and pre-decode the next 4 lookahead pages
+            let predecoded = 0;
+            for (const { img } of ordered) {
+                if (img.dataset.isCloned || img.dataset.isProcessed) continue;
+                if (img.loading === 'lazy') img.loading = 'eager';
+                if (img.decoding !== 'async') img.decoding = 'async';
+                if (predecoded < 4 && img.src && !decodedImgs.has(img)) {
+                    decodedImgs.add(img);
+                    if (img.complete && typeof img.decode === 'function') {
+                        img.decode().catch(() => {});
+                    }
+                    predecoded++;
+                }
+            }
+
+            ordered.forEach(({ img, index }) => {
+                if (img.dataset.isCloned) {
+                    return;
+                } else if (img.dataset.isProcessed && img.dataset.isColored) {
+                    colored++;
+                } else if (img.dataset.isProcessed && !img.dataset.isColored) {
+                    processing++;
+                } else if (!img.complete || !img.src || img.naturalWidth === 0) {
+                    if (!img.dataset.mcLoadBound) {
+                        img.dataset.mcLoadBound = '1';
+                        img.addEventListener('load', () => scheduleScan(20), { passive: true, once: true });
+                    }
+                    total--;
+                } else if ((img.width > 0 && img.width < minImgWidth) || (img.height > 0 && img.height < minImgHeight)) {
+                    skipped++;
+                } else if (Number(img.dataset.mcTries) >= 4) {
+                    failed++;
+                } else if (Date.now() < Number(img.dataset.mcRetryAt || 0) || activeFetches >= maxActiveFetches) {
+                    awaited++;
+                } else {
+                    const mangaProps = { title: title, chapter: chapter, altText: pageNameFromAltText };
+                    let status = colorizeImg(index, img, apiURL, false, mangaProps);
+                    switch (status) {
+                        case 0: failed++; break;
+                        case 1: colored++; break;
+                        case 2: awaited++; break;
+                        case 3: processing++; break;
+                    }
                 }
             });
+            console.log(`[MC] Report: Processing=${processing} Success=${colored} Skipped=${skipped} Failed=${failed} Awaited=${awaited} Total=${total}`);
         } catch (err) {
             if (err.toString().includes('Extension context invalidated')) {
                 console.log('[MC] Extension reloaded, stopping old version');
@@ -532,37 +643,36 @@ if (window.injectedMC !== 1) {
                 console.error('[MC] Error: ', err);
             }
         }
-    }
+    };
 
     function toggleImageVisibility(showOriginal, showColorized) {
         const coloredImages = document.querySelectorAll('img[data-is-colored="true"][data-in-view="true"]');
         const clonedImages = document.querySelectorAll('img[data-is-cloned="true"][data-in-view="true"]');
 
         coloredImages.forEach(img => {
-            showColorized ? img.classList.remove('isHidden') : img.classList.add('isHidden')
+            showColorized ? img.classList.remove('isHidden') : img.classList.add('isHidden');
         });
 
         clonedImages.forEach(img => {
-            showOriginal ? img.classList.remove('isHidden') : img.classList.add('isHidden')
+            showOriginal ? img.classList.remove('isHidden') : img.classList.add('isHidden');
         });
     }
 
     browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
         if (request.action === 'toggleVisibility') {
-            console.log('[MC] Image visibility toggled')
+            console.log('[MC] Image visibility toggled');
             toggleImageVisibility(request.showOriginal, request.showColorized);
         }
-        if (request.action === 'runColorizer'){
-            console.log('[MC] Running colorizer')
-            colorizeMangaEventHandler();
+        if (request.action === 'runColorizer') {
+            console.log('[MC] Running colorizer');
+            scheduleScan(0);
         }
-        if(request.action === 'startSelectMode') {
-            console.log('[MC] Entered select mode')
+        if (request.action === 'startSelectMode') {
+            console.log('[MC] Entered select mode');
             enterSelectMode();
         }
-        sendResponse({status: 'done'});
+        sendResponse({ status: 'done' });
     });
-
 
     // ---- Observer functions ----
     function observeImageChanges(originalImg, clonedImg) {
@@ -571,42 +681,64 @@ if (window.injectedMC !== 1) {
                 if (mutation.type === 'attributes' && mutation.attributeName === 'style') {
                     clonedImg.style.cssText = originalImg.style.cssText;
 
-                    if (originalImg.style.display !== 'none'){
-                        originalImg.dataset.inView = true
-                        clonedImg.dataset.inView = true
-                    } else if(originalImg.style.display === 'none'){
-                        originalImg.dataset.inView = false
-                        clonedImg.dataset.inView = false
+                    if (originalImg.style.display !== 'none') {
+                        originalImg.dataset.inView = true;
+                        clonedImg.dataset.inView = true;
+                    } else if (originalImg.style.display === 'none') {
+                        originalImg.dataset.inView = false;
+                        clonedImg.dataset.inView = false;
                     }
                 }
 
                 if (mutation.type === 'attributes' && mutation.attributeName === 'src') {
                     clonedImg.remove();
-                    originalImg.removeAttribute('data-is-processed')
-                    originalImg.removeAttribute('data-is-colored')
-
-                    colorizeMangaEventHandler()
+                    if (originalImg._mcObjectUrl && originalImg.src !== originalImg._mcObjectUrl) {
+                        URL.revokeObjectURL(originalImg._mcObjectUrl);
+                        originalImg._mcObjectUrl = null;
+                    }
+                    originalImg.removeAttribute('data-is-processed');
+                    originalImg.removeAttribute('data-is-colored');
+                    scheduleScan(20);
                 }
 
                 if (mutation.type === 'childList') {
                     mutation.removedNodes.forEach((node) => {
                         if (node === originalImg) {
                             clonedImg.remove();
-                            observer.disconnect();
+                            if (originalImg._mcObjectUrl) {
+                                URL.revokeObjectURL(originalImg._mcObjectUrl);
+                                originalImg._mcObjectUrl = null;
+                            }
+                            imgObserver.disconnect();
                         }
                     });
                 }
             });
         };
 
-        const observer = new MutationObserver(handleMutation);
-        observer.observe(originalImg, { attributes: true, attributeFilter: ['style', 'src'] });
-        observer.observe(originalImg.parentNode, { childList: true });
-        originalImg._observer = observer;
+        const imgObserver = new MutationObserver(handleMutation);
+        imgObserver.observe(originalImg, { attributes: true, attributeFilter: ['style', 'src'] });
+        imgObserver.observe(originalImg.parentNode, { childList: true });
+        originalImg._observer = imgObserver;
     }
 
-    colorizeMangaEventHandler();
+    // Throttled passive scroll listener so jumping down a chapter immediately prioritizes the visible page
+    window.addEventListener('scroll', () => {
+        const now = Date.now();
+        if (now - lastScrollScan >= 150) {
+            lastScrollScan = now;
+            scheduleScan(50);
+        }
+    }, { passive: true });
 
-    const observer = new MutationObserver(colorizeMangaEventHandler);
-    observer.observe(document.querySelector("body"), { subtree: true, childList: true });
-};
+    // Debounced MutationObserver that ignores our own cloned image insertions
+    const observer = new MutationObserver((mutations) => {
+        const relevant = mutations.some(m =>
+            [...m.addedNodes].some(n => n.nodeType === 1 && !(n.tagName === 'IMG' && n.dataset?.isCloned))
+        );
+        if (relevant) scheduleScan(100);
+    });
+    observer.observe(document.body, { subtree: true, childList: true });
+
+    scheduleScan(0);
+}
