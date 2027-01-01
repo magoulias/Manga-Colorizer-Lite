@@ -1,16 +1,26 @@
 'use strict';
-if (window.injectedMC !== 1) {
+(() => {
+    const MC_INSTANCE_ID = `${browser.runtime.id}@${browser.runtime.getManifest().version}`;
+    if (window.__mcActiveInstance === MC_INSTANCE_ID) {
+        return;
+    }
+    if (typeof window.__mcCleanup === 'function') {
+        try { window.__mcCleanup(); } catch {}
+    }
+    window.__mcActiveInstance = MC_INSTANCE_ID;
     window.injectedMC = 1;
-    console.log('[MC] Starting content script');
+    console.log(`[MC] Starting content script (${MC_INSTANCE_ID})`);
 
     // Dynamic private variables
     var activeFetches = 0;
     var isSelecting = false;
     var scanTimer = null;
+    var hudHideTimer = null;
     var lastScrollScan = 0;
     var cachedSettings = null;
     var binarySupport = new Map(); // apiURL -> boolean (auto-fallback for older servers)
     var decodedImgs = new WeakSet();
+    var lastStats = { processing: 0, colored: 0, awaited: 0, failed: 0, total: 0, retrying: false };
 
     // Configuration variables
     var apiURL = '';
@@ -50,24 +60,159 @@ if (window.injectedMC !== 1) {
     });
 
     function injectCSS() {
+        const oldStyle = document.getElementById('mc-injected-style');
+        if (oldStyle) oldStyle.remove();
         const css = `
             .isHidden {
                 display: none !important;
             }
             .highlight {
-                border: 2px solid red !important;
+                border: 2px solid #ff5a3c !important;
                 cursor: crosshair !important;
+            }
+            img.mc-loading {
+                outline: 2px solid rgba(255, 90, 60, 0.55) !important;
+                outline-offset: -2px !important;
+                animation: mc-pulse-outline 1.4s ease-in-out infinite !important;
+            }
+            @keyframes mc-pulse-outline {
+                0%, 100% { outline-color: rgba(255, 90, 60, 0.25); }
+                50% { outline-color: rgba(255, 90, 60, 0.85); }
+            }
+            @keyframes mc-spin {
+                to { transform: rotate(360deg); }
+            }
+            #mc-hud {
+                position: fixed;
+                right: 16px;
+                bottom: 16px;
+                z-index: 2147483647;
+                pointer-events: none;
+                display: flex;
+                align-items: center;
+                gap: 9px;
+                padding: 8px 13px 10px;
+                border-radius: 999px;
+                background: rgba(14, 15, 18, 0.88);
+                backdrop-filter: blur(10px);
+                -webkit-backdrop-filter: blur(10px);
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+                color: #f1f2f4;
+                font: 500 12px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+                letter-spacing: -0.01em;
+                opacity: 0;
+                transform: translateY(8px);
+                transition: opacity 0.22s cubic-bezier(.2,.8,.2,1), transform 0.22s cubic-bezier(.2,.8,.2,1);
+                overflow: hidden;
+            }
+            #mc-hud.mc-visible {
+                opacity: 1;
+                transform: translateY(0);
+            }
+            #mc-hud .mc-spinner {
+                width: 13px;
+                height: 13px;
+                border-radius: 50%;
+                border: 2px solid rgba(255, 255, 255, 0.18);
+                border-top-color: #ff5a3c;
+                animation: mc-spin 0.75s linear infinite;
+                flex: none;
+            }
+            #mc-hud[data-state="done"] .mc-spinner {
+                border: 0;
+                animation: none;
+                background: #3de0d0;
+                width: 8px;
+                height: 8px;
+                box-shadow: 0 0 8px rgba(61, 224, 208, 0.7);
+            }
+            #mc-hud[data-state="warn"] .mc-spinner {
+                border: 0;
+                animation: none;
+                background: #ff6b6b;
+                width: 8px;
+                height: 8px;
+            }
+            #mc-hud .mc-count {
+                font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+                font-size: 11px;
+                color: #8b909b;
+            }
+            #mc-hud .mc-bar {
+                position: absolute;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                height: 2px;
+                background: rgba(255, 255, 255, 0.08);
+            }
+            #mc-hud .mc-bar-fill {
+                height: 100%;
+                width: 0%;
+                background: linear-gradient(90deg, #ff5a3c, #3de0d0);
+                transition: width 0.3s cubic-bezier(.2,.8,.2,1);
             }
         `;
         const style = document.createElement('style');
+        style.id = 'mc-injected-style';
         style.type = 'text/css';
         style.textContent = css;
-        document.head.appendChild(style);
+        (document.head || document.documentElement).appendChild(style);
     }
     injectCSS();
 
+    // ---- Floating Progress HUD ----
+    let hudEl = null;
+    function ensureHud() {
+        if (hudEl && hudEl.isConnected) return hudEl;
+        const existing = document.getElementById('mc-hud');
+        if (existing) existing.remove();
+        hudEl = document.createElement('div');
+        hudEl.id = 'mc-hud';
+        hudEl.setAttribute('role', 'status');
+        hudEl.setAttribute('aria-live', 'polite');
+        hudEl.innerHTML = `<span class="mc-spinner"></span><span class="mc-text"></span><span class="mc-count"></span><div class="mc-bar"><div class="mc-bar-fill"></div></div>`;
+        (document.body || document.documentElement).appendChild(hudEl);
+        return hudEl;
+    }
+
+    function updateHud({ processing, colored, awaited, failed, retrying }) {
+        const workTotal = colored + processing + awaited + failed;
+        if (workTotal === 0) return;
+
+        const el = ensureHud();
+        const textEl = el.querySelector('.mc-text');
+        const countEl = el.querySelector('.mc-count');
+        const fillEl = el.querySelector('.mc-bar-fill');
+        clearTimeout(hudHideTimer);
+
+        const pct = Math.min(100, Math.round((colored / Math.max(1, workTotal)) * 100));
+        fillEl.style.width = `${pct}%`;
+
+        if (processing > 0 || awaited > 0) {
+            el.dataset.state = retrying ? 'warn' : 'busy';
+            textEl.textContent = retrying ? 'Server unreachable — retrying' : 'Colorizing';
+            countEl.textContent = `${colored}/${workTotal}`;
+            el.classList.add('mc-visible');
+        } else if (failed > 0 && colored === 0) {
+            el.dataset.state = 'warn';
+            textEl.textContent = 'Server offline';
+            countEl.textContent = '';
+            el.classList.add('mc-visible');
+            hudHideTimer = setTimeout(() => el.classList.remove('mc-visible'), 4000);
+        } else if (colored > 0) {
+            el.dataset.state = 'done';
+            textEl.textContent = 'Colorized';
+            countEl.textContent = `${colored} ${colored === 1 ? 'page' : 'pages'}`;
+            fillEl.style.width = '100%';
+            el.classList.add('mc-visible');
+            hudHideTimer = setTimeout(() => el.classList.remove('mc-visible'), 2500);
+        }
+    }
+
     // Keep settings cached in memory instead of hitting browser.storage.local on every DOM mutation
-    browser.storage.onChanged.addListener((changes, area) => {
+    const onStorageChanged = (changes, area) => {
         if (area !== 'local' || !cachedSettings) return;
         for (const [k, { newValue }] of Object.entries(changes)) {
             cachedSettings[k] = newValue;
@@ -76,7 +221,8 @@ if (window.injectedMC !== 1) {
             apiCache = { at: 0, url: '' };
         }
         scheduleScan(50);
-    });
+    };
+    browser.storage.onChanged.addListener(onStorageChanged);
 
     async function getSettings() {
         if (cachedSettings) return cachedSettings;
@@ -216,6 +362,7 @@ if (window.injectedMC !== 1) {
     });
 
     function applyColorizedSource(index, img, savedSrc, newSrc, imgName, isObjectUrl) {
+        img.classList.remove('mc-loading');
         if (img.src !== savedSrc) {
             console.log(`[MC] [${index}] Image src changed while request was in progress, invalidating...`);
             if (isObjectUrl) URL.revokeObjectURL(newSrc);
@@ -250,10 +397,12 @@ if (window.injectedMC !== 1) {
     }
 
     function scheduleRetry(index, img, error) {
+        img.classList.remove('mc-loading');
         console.log(`[MC] [${index}] Fetch error: ${error}`);
         const tries = (Number(img.dataset.mcTries) || 0) + 1;
         img.dataset.mcTries = tries;
         img.removeAttribute('data-is-processed');
+        lastStats.retrying = true;
         if (tries < 4) {
             img.dataset.mcRetryAt = Date.now() + 3000 * tries;
             setTimeout(() => scheduleScan(10), 3000 * tries + 50);
@@ -302,6 +451,7 @@ if (window.injectedMC !== 1) {
                     // Older remote/Kaggle backend without /colorize-binary: fall back seamlessly
                     binarySupport.set(apiURL, false);
                 } else if (response.status === 204) {
+                    img.classList.remove('mc-loading');
                     img.dataset.isColored = true;
                     img.dataset.isProcessed = true;
                     console.log(`[MC] [${index}] Skipped by server (already colored): ${imgName}`);
@@ -310,6 +460,7 @@ if (window.injectedMC !== 1) {
                     throw new Error(await response.text());
                 } else {
                     binarySupport.set(apiURL, true);
+                    lastStats.retrying = false;
                     const outBlob = await response.blob();
                     // Convert binary WebP blob to data URL locally so strict site CSPs (img-src data:) never block blob: URLs
                     const dataUrl = await blobToDataURL(outBlob);
@@ -346,10 +497,13 @@ if (window.injectedMC !== 1) {
             if (!response.ok) {
                 throw new Error(await response.text());
             }
+            lastStats.retrying = false;
             const json = await response.json();
             if (json.msg) console.log(`[MC] [${index}] Message: ${json.msg}`);
             if (json.colorImgData) {
                 applyColorizedSource(index, img, savedSrc, json.colorImgData, imgName, false);
+            } else {
+                img.classList.remove('mc-loading');
             }
         } catch (error) {
             scheduleRetry(index, img, error);
@@ -369,7 +523,7 @@ if (window.injectedMC !== 1) {
             }
         } catch (eIsColor) {
             canSendData = false;
-            if (!eIsColor.message.startsWith("Failed to execute 'getImageData'") && !eIsColor.message.includes('tainted') && !eIsColor.message.includes('insecure')) {
+            if (eIsColor?.name !== 'SecurityError' && !eIsColor.message.startsWith("Failed to execute 'getImageData'") && !eIsColor.message.includes('tainted') && !eIsColor.message.includes('insecure')) {
                 console.log(`[MC] [${index}] Colorized context error: ${eIsColor}`);
                 return 0;
             }
@@ -379,6 +533,7 @@ if (window.injectedMC !== 1) {
         if (force || activeFetches < maxActiveFetches) {
             activeFetches += 1;
             img.dataset.isProcessed = true;
+            img.classList.add('mc-loading');
             const postMeta = {
                 imgName: imgName,
                 imgURL: img.src,
@@ -397,6 +552,7 @@ if (window.injectedMC !== 1) {
             sendColorizeRequest(index, img, imgName, apiURL, canSendData, srcCanvas, postMeta)
                 .finally(() => {
                     activeFetches -= 1;
+                    img.classList.remove('mc-loading');
                     if (!force) scheduleScan(0);
                 });
             return 3;
@@ -510,7 +666,6 @@ if (window.injectedMC !== 1) {
     }
 
     // ---- Extension interface functions ----
-    // Server auto-pick: first reachable saved server, starting from the active one. Cached so mutations don't re-probe.
     let apiCache = { at: 0, url: '' };
     const probe = (url) => fetch(new URL('/', url), { headers: { 'ngrok-skip-browser-warning': '1' }, cache: 'no-store', signal: AbortSignal.timeout(4000) })
         .then(r => r.ok ? r.text() : '').then(t => t.includes('Up and Running')).catch(() => false);
@@ -540,7 +695,6 @@ if (window.injectedMC !== 1) {
     const colorizeMangaEventHandler = async () => {
         try {
             const result = await getSettings();
-            // Whitelist: do nothing on a site the user hasn't enabled (also covers sites removed after injection)
             if (!(result.websites || '').split(/[\n,\s]+/).some(e => siteMatches(e))) return;
             apiURL = await resolveApi(result);
             if (!apiURL || !siteConfigurations) return;
@@ -554,7 +708,7 @@ if (window.injectedMC !== 1) {
             colorize = result.colorize ?? true;
             upscale = result.upscale ?? true;
             denoiseSigma = result.denoiseSigma || "25";
-            upscaleFactor = "4";  // x2 is broken in the model code, always use x4
+            upscaleFactor = "4";
 
             const storedColorTolerance = result.colorTolerance;
             const storedColorStride = result.colorStride;
@@ -634,12 +788,14 @@ if (window.injectedMC !== 1) {
                     }
                 }
             });
+
+            lastStats = { ...lastStats, processing, colored, awaited, failed, total };
+            updateHud(lastStats);
             console.log(`[MC] Report: Processing=${processing} Success=${colored} Skipped=${skipped} Failed=${failed} Awaited=${awaited} Total=${total}`);
         } catch (err) {
             if (err.toString().includes('Extension context invalidated')) {
-                console.log('[MC] Extension reloaded, stopping old version');
-                window.injectedMC = undefined;
-                observer?.disconnect();
+                console.log('[MC] Extension reloaded, cleaning up old version');
+                cleanup();
             } else {
                 console.error('[MC] Error: ', err);
             }
@@ -659,7 +815,7 @@ if (window.injectedMC !== 1) {
         });
     }
 
-    browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    const onMessage = (request, sender, sendResponse) => {
         if (request.action === 'toggleVisibility') {
             console.log('[MC] Image visibility toggled');
             toggleImageVisibility(request.showOriginal, request.showColorized);
@@ -673,7 +829,8 @@ if (window.injectedMC !== 1) {
             enterSelectMode();
         }
         sendResponse({ status: 'done' });
-    });
+    };
+    browser.runtime.onMessage.addListener(onMessage);
 
     // ---- Observer functions ----
     function observeImageChanges(originalImg, clonedImg) {
@@ -724,22 +881,38 @@ if (window.injectedMC !== 1) {
     }
 
     // Throttled passive scroll listener so jumping down a chapter immediately prioritizes the visible page
-    window.addEventListener('scroll', () => {
+    const onScroll = () => {
         const now = Date.now();
         if (now - lastScrollScan >= 150) {
             lastScrollScan = now;
             scheduleScan(50);
         }
-    }, { passive: true });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
 
-    // Debounced MutationObserver that ignores our own cloned image insertions
+    // Debounced MutationObserver that ignores our own cloned image and HUD insertions
     const observer = new MutationObserver((mutations) => {
         const relevant = mutations.some(m =>
-            [...m.addedNodes].some(n => n.nodeType === 1 && !(n.tagName === 'IMG' && n.dataset?.isCloned))
+            [...m.addedNodes].some(n => n.nodeType === 1 && n.id !== 'mc-hud' && !(n.tagName === 'IMG' && n.dataset?.isCloned))
         );
         if (relevant) scheduleScan(100);
     });
-    observer.observe(document.body, { subtree: true, childList: true });
+    if (document.body) {
+        observer.observe(document.body, { subtree: true, childList: true });
+    }
+
+    function cleanup() {
+        clearTimeout(scanTimer);
+        clearTimeout(hudHideTimer);
+        observer.disconnect();
+        window.removeEventListener('scroll', onScroll);
+        try { browser.storage.onChanged.removeListener(onStorageChanged); } catch {}
+        try { browser.runtime.onMessage.removeListener(onMessage); } catch {}
+        if (hudEl) hudEl.remove();
+        window.__mcActiveInstance = undefined;
+        window.injectedMC = undefined;
+    }
+    window.__mcCleanup = cleanup;
 
     scheduleScan(0);
-}
+})();

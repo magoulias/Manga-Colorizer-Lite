@@ -15,10 +15,10 @@ const setWebsitesFromString = ((str) => {
 
 browser.runtime.onInstalled.addListener(({reason}) => {
     if (reason === 'install') {
-    browser.tabs.create({
-        url: "welcome.html"
-    });
-}
+        browser.tabs.create({ url: "welcome.html" });
+    }
+    // Re-inject into already-open allowed tabs on install/update so users never have to refresh
+    initWebsitesAndTabs();
 });
 
 const injectContent = ((tab) => {
@@ -27,7 +27,7 @@ const injectContent = ((tab) => {
         browser.scripting.executeScript({
             target: {tabId: tab.id, allFrames: false},
             files: ["contentScript.js"]
-        })
+        }).catch(() => {});
     } catch {
         console.log("Unable to inject in", tab.url);
     }
@@ -48,7 +48,8 @@ const injectInCurrentTab = (() => {
     browser.tabs.query({currentWindow: true, active: true}, (tabs) => {
         if (isAllowed(tabs[0]?.url)) injectContent(tabs[0]);  // never on a site the user hasn't enabled
     })
-})
+});
+
 async function storageChangeListener(changes, area) {
     if (area === 'local') {
         if (changes?.websites) {
@@ -57,29 +58,25 @@ async function storageChangeListener(changes, area) {
         }
         if (changes?.currentTab?.newValue) {
             injectInCurrentTab();
-            browser.storage.local.set({ currentTab: false }); 
+            browser.storage.local.set({ currentTab: false });
         }
     }
-};
+}
 
 browser.storage.onChanged.addListener(storageChangeListener);
 
 browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-    console.log("tabs.onUpdated", tab.url, JSON.stringify(changeInfo));
-    if (changeInfo.url) injectIfMatches(tab);
+    if (changeInfo.url || changeInfo.status === 'complete') injectIfMatches(tab);
 });
 browser.tabs.onCreated.addListener((tab) => {
-    console.log("tabs.onCreated", tab.url);
     injectIfMatches(tab);
 });
 
 async function initWebsitesAndTabs() {
     return browser.storage.local.get("websites", (result) => {
-        console.log('initState', JSON.stringify(result));
         setWebsitesFromString(result.websites);
-        console.log('websites', websites);
         injectInWebsites();
     });
-};
+}
 
 initWebsitesAndTabs();

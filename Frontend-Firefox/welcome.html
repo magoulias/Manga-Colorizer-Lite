@@ -35,7 +35,12 @@
     <div class="how" data-for="Server" hidden><p class="hint">Paste the address you were given below.</p></div>
 
     <label class="label" for="url">Server address</label>
-    <div class="row"><input id="url" type="url" placeholder="https://…" spellcheck="false" autocomplete="off"><button id="test" class="btn ghost">Test</button></div>
+    <div class="row">
+      <input id="url" type="url" placeholder="http://localhost:5050 or https://…" spellcheck="false" autocomplete="off">
+      <button id="paste-url" class="btn ghost" type="button">Paste</button>
+      <button id="clear-url" class="btn ghost" type="button" title="Clear" aria-label="Clear">×</button>
+      <button id="test" class="btn ghost" type="button">Test</button>
+    </div>
     <p id="result" class="result" data-state="idle" role="status">Waiting for a server…</p>
     <button id="next1" class="btn primary" disabled>Continue</button>
   </section>

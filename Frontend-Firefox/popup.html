@@ -45,8 +45,9 @@
   <section>
     <div class="label">Server</div>
     <div class="chips" id="chips"></div>
-    <div class="row">
-      <input id="url" type="url" placeholder="https://your-server.example" spellcheck="false" autocomplete="off">
+    <div class="row url-row">
+      <input id="url" type="url" placeholder="http://localhost:5050 or https://…" spellcheck="false" autocomplete="off">
+      <button id="clear-url" class="icon-btn" type="button" title="Clear URL" aria-label="Clear URL">×</button>
     </div>
     <p class="hint" id="why" hidden></p>
     <div id="nbbox" hidden>

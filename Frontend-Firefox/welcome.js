@@ -26,7 +26,7 @@ document.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async () =>
 async function test() {
   const url = $("url").value.trim(), r = $("result");
   ok = false; $("next1").disabled = true;
-  if (!/^https?:\/\//.test(url)) { r.dataset.state = "bad"; r.textContent = "Enter a full address starting with https://"; return; }
+  if (!/^https?:\/\//.test(url)) { r.dataset.state = "bad"; r.textContent = "Enter a full address starting with http:// or https://"; return; }
   r.dataset.state = "idle"; r.textContent = "Testing…";
   ok = await probe(url);
   document.body.dataset.ok = ok ? 1 : 0;
@@ -36,6 +36,19 @@ async function test() {
 }
 $("test").onclick = test;
 $("url").onkeydown = (e) => e.key === "Enter" && test();
+$("url").onpaste = () => setTimeout(() => { if (/^https?:\/\//.test($("url").value.trim())) test(); }, 30);
+$("paste-url").onclick = async () => {
+  try {
+    const text = (await navigator.clipboard.readText()).trim();
+    if (text) { $("url").value = text; $("url").focus(); if (/^https?:\/\//.test(text)) test(); }
+  } catch { $("url").focus(); }
+};
+$("clear-url").onclick = () => {
+  $("url").value = ""; $("url").focus();
+  ok = false; $("next1").disabled = true;
+  $("result").dataset.state = "idle"; $("result").textContent = "Waiting for a server…";
+};
+browser.storage.local.get("apiURL").then(({ apiURL }) => { if (apiURL && !$("url").value) $("url").value = apiURL; });
 
 $("next1").onclick = async () => {
   const { profiles = [] } = await browser.storage.local.get("profiles"), url = $("url").value.trim();

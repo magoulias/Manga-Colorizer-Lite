@@ -67,7 +67,9 @@ function renderServers() {
     className: "chip", textContent: "+", title: "Add a server", ariaLabel: "Add a server",
     onclick: () => { S.profiles.push({ name: `Server ${S.profiles.length + 1}`, url: "" }); save({ profiles: S.profiles, active: S.profiles.length - 1, apiURL: "" }); renderServers(); $("url").focus(); },
   })));
-  $("url").value = active().url; $("name").value = active().name;
+  if (document.activeElement !== $("url")) $("url").value = active().url;
+  if (document.activeElement !== $("name")) $("name").value = active().name;
+  $("clear-url").hidden = !$("url").value;
   $("remove").hidden = S.profiles.length < 2;
   $("welcome").hidden = S.profiles.some((p) => p.url);
 }
@@ -103,7 +105,20 @@ function renderQuality() {
   save({ apiURL: active().url, denoise: S.denoise, upscale: QUALITY[S.quality].upscale, upscaleFactor: "4" });
   renderServers(); renderQuality();
 
-  $("url").onchange = () => { active().url = $("url").value.trim(); save({ profiles: S.profiles, apiURL: active().url }); health.length = 0; renderServers(); probeAll(); };
+  let urlDebounce = null;
+  const commitUrl = (probeNow = false) => {
+    active().url = $("url").value.trim();
+    $("clear-url").hidden = !$("url").value;
+    save({ profiles: S.profiles, apiURL: active().url });
+    clearTimeout(urlDebounce);
+    if (probeNow) { health.length = 0; probeAll(); }
+    else { urlDebounce = setTimeout(() => { health.length = 0; probeAll(); }, 500); }
+  };
+  $("url").oninput = () => commitUrl(false);
+  $("url").onchange = () => commitUrl(true);
+  $("url").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); commitUrl(true); } };
+  $("clear-url").onclick = () => { $("url").value = ""; $("url").focus(); commitUrl(true); };
+  $("name").oninput = () => { active().name = $("name").value.trim(); save({ profiles: S.profiles }); };
   $("name").onchange = () => { active().name = $("name").value.trim(); save({ profiles: S.profiles }); renderServers(); };
   $("remove").onclick = () => { S.profiles.splice(S.active, 1); const a = 0; save({ profiles: S.profiles, active: a, apiURL: S.profiles[a].url }); health.length = 0; renderServers(); probeAll(); };
   $("status").onclick = ping;

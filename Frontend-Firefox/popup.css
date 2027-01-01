@@ -31,6 +31,10 @@ body[data-conn=ok] .sig{--s:1}body[data-conn=busy] .sig{--s:.45}
 .chip i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--mute);margin-right:6px;vertical-align:middle}
 .chip i[data-s=ok]{background:var(--ok)}.chip i[data-s=bad]{background:var(--bad)}
 .row{display:flex;gap:8px;margin-bottom:6px}.between{justify-content:space-between;align-items:center}
+.url-row{position:relative;align-items:center}
+.url-row input{padding-right:30px;user-select:text;-webkit-user-select:text}
+.icon-btn{position:absolute;right:5px;border:0;background:none;color:var(--mute);font-size:16px;line-height:1;cursor:pointer;padding:4px 7px;border-radius:6px;transition:color .15s,background .15s}
+.icon-btn:hover{color:var(--ink);background:var(--line)}
 input.small{width:130px;padding:5px 9px;font-size:12px}
 #nbbox .btn{width:100%}
 #why{margin:0 0 6px;color:var(--bad)}
