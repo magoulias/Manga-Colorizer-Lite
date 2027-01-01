@@ -1,17 +1,33 @@
 {
-  "name": "Any Manga Colorizer",
-  "version": "0.3.0",
-  "description": "Add color to black-and-white manga",
-  "permissions": ["activeTab", "scripting", "storage", "tabs"],
-  "host_permissions": ["<all_urls>"],
-
+  "name": "Manga Colorizer Lite",
+  "version": "0.5.6",
+  "description": "Color and sharpen manga as you read, on a GPU you control (free Kaggle, or your own PC or Mac). Runs only on sites you enable.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "web_accessible_resources": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "resources": [
+        "siteConfig.json"
+      ]
+    }
+  ],
   "action": {
     "default_icon": {
       "16": "assets/ext-icon.png",
       "24": "assets/ext-icon.png",
       "32": "assets/ext-icon.png"
     },
-    "default_title": "Manga Colorizer",
+    "default_title": "Manga Colorizer Lite",
     "default_popup": "popup.html"
   },
   "background": {

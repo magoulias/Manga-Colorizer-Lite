@@ -66,9 +66,20 @@ Free quota is about 30 GPU hours a week. Note: Kaggle's free `GPU T4 x2` queue c
 </details>
 
 <details>
-<summary><b>Install the add-on</b></summary>
+<summary><b>Install the add-on (Firefox / Zen)</b></summary>
 
 Build with `./make-xpi.sh`, then install the Mozilla-signed file (see [`docs/PUBLISHING.md`](docs/PUBLISHING.md)). To try it unsigned: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → `Frontend-Firefox/manifest.json`.
+</details>
+
+<details>
+<summary><b>iPhone / iPad (iOS Safari — works immediately, no paid Apple Dev account)</b></summary>
+
+1. Install the free, open-source **Userscripts** Safari extension from the App Store (Quoid) and enable it in **Settings → Apps → Safari → Extensions → Userscripts** (Allow on All Websites).
+2. Open [`mobile/manga-colorizer-ios.user.js`](mobile/manga-colorizer-ios.user.js) (raw GitHub link or save it into your Userscripts iCloud folder) and tap **Install**.
+3. Open any manga site in Safari, tap the floating **Colorize** pill in the bottom-right corner, paste your server's **HTTPS** URL (Tailscale `https://…ts.net` or ngrok `https://…`), and flip **Enable on this site**.
+4. Uses **Mobile Sharp** by default (4× RealESRGAN on the GPU, then Retina LANCZOS downscale to `1600px` wide) for crisp mobile reading at ~⅓ the bandwidth and RAM. Tap **Compare** in the drawer anytime to toggle Original vs. Colorized without cloning images.
+
+*Native Safari Web Extension (Xcode):* `Frontend-Safari/MangaStreamingColorizer` is synced to v0.5.6 and ready for Xcode / TestFlight / App Store builds.
 </details>
 
 ## Using it
@@ -105,7 +116,9 @@ No accounts, analytics or tracking. On sites you enable, page images go only to 
 ## Project layout
 
 ```
-Frontend-Firefox/   the add-on (no build step)
+Frontend-Firefox/   Firefox & Zen add-on (no build step)
+mobile/             iOS Safari & mobile userscript (mobile/manga-colorizer-ios.user.js)
+Frontend-Safari/    Xcode Safari Web Extension project (macOS + iOS, synced to v0.5.6)
 Backend/            colorizer, denoiser and upscaler server (Flask + PyTorch)
 server/             one-command launchers for PC / Mac / Linux
 kaggle/             ready-to-import notebook with idle auto-stop

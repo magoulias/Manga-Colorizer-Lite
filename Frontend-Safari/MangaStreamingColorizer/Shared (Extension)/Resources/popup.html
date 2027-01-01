@@ -1,36 +1,84 @@
-<link href="popup.css" rel="stylesheet" type="text/css" />
-<script type="module" src="popup.js"></script>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Manga Colorizer Lite</title>
+  <link href="popup.css" rel="stylesheet">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <img src="assets/icon.svg" alt="" width="28" height="28">
+    <h1>Manga Colorizer</h1>
+    <button id="status" class="status" data-state="idle" title="Check connection"><i></i><span>Checking…</span></button>
+  </header>
+  <div class="sig" aria-hidden="true"></div>
 
-<div class="main-container">
-  <div>
-    <div class="title">Manga Colorizer</div>
-    <hr />
-    <div class="settings-container" style="display: none;">
-      <label class="setting-label" for="checkbox-input">Use Cached Panels</label>
-      <input class="checkbox-input" id="checkbox-input" type="checkbox">
+  <section id="welcome" hidden>
+    <h2>Connect a server</h2>
+    <p>The AI runs on a GPU, not in your browser. Setup takes about 2 minutes.</p>
+    <a id="guide" class="btn primary" target="_blank" rel="noopener">Start setup</a>
+  </section>
+
+  <section class="site">
+    <label class="switch"><span><small>Colorize on</small><b id="host">this site</b></span><input id="auto" type="checkbox"><i></i></label>
+    <p class="hint" id="site-hint"></p>
+  </section>
+
+  <section class="actions">
+    <button id="run" class="btn primary">Colorize this page</button>
+    <button id="force-run" class="btn ghost">Pick an image</button>
+  </section>
+
+  <section>
+    <div class="label">Quality</div>
+    <div class="seg" id="quality" role="radiogroup" aria-label="Quality">
+      <button role="radio" data-q="fast">Fast</button>
+      <button role="radio" data-q="balanced">Balanced</button>
+      <button role="radio" data-q="best">Best</button>
     </div>
-    <div class="settings-container">
-      <label class="setting-label" for="url-input-field">API URL</label>
-      <input class="text-input" type="text" id="url-input-field" />
-      <button id="test-api">Test</button>
+    <p class="hint" id="quality-hint"></p>
+  </section>
+
+  <section>
+    <div class="label">Server</div>
+    <div class="chips" id="chips"></div>
+    <div class="row url-row">
+      <input id="url" type="url" placeholder="http://localhost:5050 or https://…" spellcheck="false" autocomplete="off">
+      <button id="clear-url" class="icon-btn" type="button" title="Clear URL" aria-label="Clear URL">×</button>
     </div>
-    <div class="settings-container">
-      <label class="setting-label" for="coltol-input-field">Color Tolerance</label>
-      <input class="text-input" type="number" min="0" max="255" id="coltol-input-field" title="Images with colors farther from gray than this will not be recolored"/>
+    <p class="hint" id="why" hidden></p>
+    <div id="nbbox" hidden>
+      <div class="row"><button id="open" class="btn ghost">Open Kaggle notebook</button></div>
+      <div class="row" id="nbrow" hidden><input id="nb" type="url" placeholder="Paste your notebook link, kaggle.com/code/…" spellcheck="false" autocomplete="off"></div>
     </div>
-    <div class="settings-container">
-      <label class="setting-label" for="colstride-input-field">Color Stride</label>
-      <input class="text-input" type="number" min="0" max="255" id="colstride-input-field" title="Skip this many pixels at edges and between pixels when checking for color" />
+    <div class="row between">
+      <input id="name" class="small" type="text" maxlength="16" aria-label="Server name">
+      <button id="remove" class="link">Remove</button>
     </div>
-    <div class="settings-container">
-      <label class="setting-label" for="websites-input-field">Manga Sites</label>
-      <textarea id="websites-input-field" rows="5", cols="25" wrap="hard" spellcheck="false"></textarea>
-    </div>
-    <div class="settings-container">
-      <button id="addsite" display="none">Add</button>
-    </div>
-    <div class="settings-container">
-      <button id="run">Colorize!</button>
-    </div>
-  </div>
-</div>
+  </section>
+
+  <details>
+    <summary>Advanced</summary>
+    <label class="switch"><span>Colorize</span><input id="colorize" type="checkbox"><i></i></label>
+    <label class="switch"><span>Denoise</span><input id="denoise" type="checkbox"><i></i></label>
+    <label class="switch"><span>Cache on server</span><input id="cache" type="checkbox"><i></i></label>
+    <label class="switch"><span>Show colorized</span><input id="showColorized" type="checkbox"><i></i></label>
+    <label class="switch"><span>Show original</span><input id="showOriginal" type="checkbox"><i></i></label>
+    <label class="field"><span>Parallel images</span><input id="fetches" type="number" min="1" max="10"></label>
+    <label class="field"><span>Denoise strength</span><input id="sigma" type="number" min="0" max="1000"></label>
+    <label class="field"><span>Gray-detect tolerance</span><input id="tolerance" type="number" min="-1" max="1000"></label>
+    <label class="switch"><span>Auto-switch to a working server</span><input id="autoServer" type="checkbox"><i></i></label>
+    <div class="label sites-label">Allowed sites</div>
+    <ul id="sites" class="sites"></ul>
+    <p class="hint" id="sites-empty">None yet. Open a manga site and turn it on above.</p>
+    <div class="tools"><button id="export" class="link">Export settings</button><button id="import" class="link">Import settings</button></div>
+    <textarea id="paste" rows="3" hidden spellcheck="false" placeholder="Paste exported settings, then press Apply"></textarea>
+    <button id="apply" class="link" hidden>Apply</button>
+  </details>
+  <footer id="version"></footer>
+</main>
+</body>
+</html>

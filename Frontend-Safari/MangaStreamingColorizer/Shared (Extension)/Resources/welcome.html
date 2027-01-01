@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Set up Manga Colorizer Lite</title><link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="welcome.css"><script type="module" src="welcome.js"></script></head>
+<body><main>
+  <header><img src="assets/icon.svg" alt="" width="36" height="36"><div><h1>Let's get you coloring</h1><p class="hint">Three steps, about two minutes. Nothing is installed on your computer.</p></div></header>
+  <div class="sig" aria-hidden="true"></div>
+
+  <ol class="rail" aria-label="Progress"><li data-step="1" class="on">Server</li><li data-step="2">Site</li><li data-step="3">Go</li></ol>
+
+  <section id="s1">
+    <h2>Where should the AI run?</h2>
+    <div class="cards" role="radiogroup" aria-label="Server type">
+      <button class="card" role="radio" aria-checked="true" data-kind="Cloud"><b>Free cloud</b><span>Kaggle GPU · free · stops itself when idle</span></button>
+      <button class="card" role="radio" aria-checked="false" data-kind="Home"><b>My PC or Mac</b><span>One command · private over Tailscale</span></button>
+      <button class="card" role="radio" aria-checked="false" data-kind="Server"><b>I have a URL</b><span>Someone already set one up</span></button>
+    </div>
+
+    <div class="how" data-for="Cloud">
+      <ol>
+        <li>Make a free <a href="https://www.kaggle.com" target="_blank" rel="noopener">Kaggle</a> account and verify your phone (GPUs need it).</li>
+        <li>Open <a href="https://github.com/magoulias/Manga-Colorizer-Lite/blob/lite/kaggle/manga-colorizer-kaggle.ipynb" target="_blank" rel="noopener">the notebook</a>, download it, then in Kaggle: File → Import Notebook.</li>
+        <li>Get a free token from <a href="https://dashboard.ngrok.com/get-started/your-authtoken" target="_blank" rel="noopener">ngrok</a>. In the notebook: Add-ons → Secrets → name <code>NGROK_TOKEN</code>, paste it, tick it.</li>
+        <li>Side panel: Accelerator <b>GPU</b>, Internet <b>On</b>. Press <b>Run All</b>.</li>
+        <li>After ~3 minutes the last cell prints your URL. Paste it below. It shuts itself down after 20 idle minutes.</li>
+      </ol>
+    </div>
+    <div class="how" data-for="Home" hidden>
+      <ol>
+        <li>Install <a href="https://tailscale.com/download" target="_blank" rel="noopener">Tailscale</a> on that computer <b>and</b> on this one, signed in to the same account.</li>
+        <li>On the server computer run:<div class="cmd"><code>git clone https://github.com/magoulias/Manga-Colorizer-Lite &amp;&amp; cd Manga-Colorizer-Lite &amp;&amp; ./server/run.sh</code><button data-copy>Copy</button></div>
+            Windows: <div class="cmd"><code>powershell -ExecutionPolicy Bypass -File server\run.ps1</code><button data-copy>Copy</button></div></li>
+        <li>It prints a private <code>https://…ts.net</code> address. Paste it below. NVIDIA GPU is fastest; Apple Silicon and CPU also work.</li>
+      </ol>
+    </div>
+    <div class="how" data-for="Server" hidden><p class="hint">Paste the address you were given below.</p></div>
+
+    <label class="label" for="url">Server address</label>
+    <div class="row">
+      <input id="url" type="url" placeholder="http://localhost:5050 or https://…" spellcheck="false" autocomplete="off">
+      <button id="clear-url" class="btn ghost" type="button" title="Clear" aria-label="Clear">×</button>
+      <button id="test" class="btn ghost" type="button">Test</button>
+    </div>
+    <p id="result" class="result" data-state="idle" role="status">Waiting for a server…</p>
+    <button id="next1" class="btn primary" disabled>Continue</button>
+  </section>
+
+  <section id="s2" hidden>
+    <h2>Turn it on for your manga site</h2>
+    <p>Nothing runs anywhere until you allow it. Open a chapter on the site you read, click the toolbar icon, and flip <b>Colorize on this site</b>. Pages color automatically from then on. Remove a site the same way.</p>
+    <a class="btn ghost" href="https://mangadex.org" target="_blank" rel="noopener">Open MangaDex to try it</a>
+    <button id="next2" class="btn primary">Continue</button>
+  </section>
+
+  <section id="s3" hidden>
+    <h2>You're set</h2>
+    <p><b>Quality</b> in the popup: Fast (colors only), Balanced (adds scan cleanup), Best (adds 4x upscaling, a little slower).<br>The dot beside each server shows if it's reachable. If your Cloud server is asleep, the popup tells you what to start.</p>
+    <p class="hint">Reopen this guide any time from the popup's Start setup button.</p>
+    <button id="done" class="btn primary">Close</button>
+  </section>
+</main></body></html>

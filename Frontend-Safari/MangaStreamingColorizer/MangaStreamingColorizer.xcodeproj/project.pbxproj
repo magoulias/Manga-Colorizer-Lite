@@ -43,6 +43,16 @@
 		4DD121572BCF09BA005F2C95 /* popup.css in Resources */ = {isa = PBXBuildFile; fileRef = 4DD121492BCF09BA005F2C95 /* popup.css */; };
 		4DD121582BCF09BA005F2C95 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 4DD1214A2BCF09BA005F2C95 /* assets */; };
 		4DD121592BCF09BA005F2C95 /* contentScript.js in Resources */ = {isa = PBXBuildFile; fileRef = 4DD1214B2BCF09BA005F2C95 /* contentScript.js */; };
+		4DD121612BCF09BA005F2C95 /* theme.css in Resources */ = {isa = PBXBuildFile; fileRef = 4DD121602BCF09BA005F2C95 /* theme.css */; };
+		4DD121622BCF09BA005F2C95 /* theme.css in Resources */ = {isa = PBXBuildFile; fileRef = 4DD121602BCF09BA005F2C95 /* theme.css */; };
+		4DD121642BCF09BA005F2C95 /* siteConfig.json in Resources */ = {isa = PBXBuildFile; fileRef = 4DD121632BCF09BA005F2C95 /* siteConfig.json */; };
+		4DD121652BCF09BA005F2C95 /* siteConfig.json in Resources */ = {isa = PBXBuildFile; fileRef = 4DD121632BCF09BA005F2C95 /* siteConfig.json */; };
+		4DD121672BCF09BA005F2C95 /* welcome.html in Resources */ = {isa = PBXBuildFile; fileRef = 4DD121662BCF09BA005F2C95 /* welcome.html */; };
+		4DD121682BCF09BA005F2C95 /* welcome.html in Resources */ = {isa = PBXBuildFile; fileRef = 4DD121662BCF09BA005F2C95 /* welcome.html */; };
+		4DD1216A2BCF09BA005F2C95 /* welcome.css in Resources */ = {isa = PBXBuildFile; fileRef = 4DD121692BCF09BA005F2C95 /* welcome.css */; };
+		4DD1216B2BCF09BA005F2C95 /* welcome.css in Resources */ = {isa = PBXBuildFile; fileRef = 4DD121692BCF09BA005F2C95 /* welcome.css */; };
+		4DD1216D2BCF09BA005F2C95 /* welcome.js in Resources */ = {isa = PBXBuildFile; fileRef = 4DD1216C2BCF09BA005F2C95 /* welcome.js */; };
+		4DD1216E2BCF09BA005F2C95 /* welcome.js in Resources */ = {isa = PBXBuildFile; fileRef = 4DD1216C2BCF09BA005F2C95 /* welcome.js */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -118,6 +128,11 @@
 		4DD121492BCF09BA005F2C95 /* popup.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; name = popup.css; path = Resources/popup.css; sourceTree = "<group>"; };
 		4DD1214A2BCF09BA005F2C95 /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; name = assets; path = Resources/assets; sourceTree = "<group>"; };
 		4DD1214B2BCF09BA005F2C95 /* contentScript.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = contentScript.js; path = Resources/contentScript.js; sourceTree = "<group>"; };
+		4DD121602BCF09BA005F2C95 /* theme.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; name = theme.css; path = Resources/theme.css; sourceTree = "<group>"; };
+		4DD121632BCF09BA005F2C95 /* siteConfig.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = siteConfig.json; path = Resources/siteConfig.json; sourceTree = "<group>"; };
+		4DD121662BCF09BA005F2C95 /* welcome.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = welcome.html; path = Resources/welcome.html; sourceTree = "<group>"; };
+		4DD121692BCF09BA005F2C95 /* welcome.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; name = welcome.css; path = Resources/welcome.css; sourceTree = "<group>"; };
+		4DD1216C2BCF09BA005F2C95 /* welcome.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = welcome.js; path = Resources/welcome.js; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -256,6 +271,11 @@
 				4DD121492BCF09BA005F2C95 /* popup.css */,
 				4DD1214A2BCF09BA005F2C95 /* assets */,
 				4DD1214B2BCF09BA005F2C95 /* contentScript.js */,
+				4DD121602BCF09BA005F2C95 /* theme.css */,
+				4DD121632BCF09BA005F2C95 /* siteConfig.json */,
+				4DD121662BCF09BA005F2C95 /* welcome.html */,
+				4DD121692BCF09BA005F2C95 /* welcome.css */,
+				4DD1216C2BCF09BA005F2C95 /* welcome.js */,
 			);
 			name = Resources;
 			path = "Shared (Extension)";
@@ -420,6 +440,11 @@
 				4DD121582BCF09BA005F2C95 /* assets in Resources */,
 				4DD121552BCF09BA005F2C95 /* popup.html in Resources */,
 				4DD121532BCF09BA005F2C95 /* popup.js in Resources */,
+				4DD121622BCF09BA005F2C95 /* theme.css in Resources */,
+				4DD121652BCF09BA005F2C95 /* siteConfig.json in Resources */,
+				4DD121682BCF09BA005F2C95 /* welcome.html in Resources */,
+				4DD1216B2BCF09BA005F2C95 /* welcome.css in Resources */,
+				4DD1216E2BCF09BA005F2C95 /* welcome.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -434,6 +459,11 @@
 				4DD121512BCF09BA005F2C95 /* assets in Resources */,
 				4DD1214E2BCF09BA005F2C95 /* popup.html in Resources */,
 				4DD1214C2BCF09BA005F2C95 /* popup.js in Resources */,
+				4DD121612BCF09BA005F2C95 /* theme.css in Resources */,
+				4DD121642BCF09BA005F2C95 /* siteConfig.json in Resources */,
+				4DD121672BCF09BA005F2C95 /* welcome.html in Resources */,
+				4DD1216A2BCF09BA005F2C95 /* welcome.css in Resources */,
+				4DD1216D2BCF09BA005F2C95 /* welcome.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

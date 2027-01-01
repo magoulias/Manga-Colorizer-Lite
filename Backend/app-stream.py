@@ -100,8 +100,8 @@ def run_inference_pipeline(rid, image, denoise, denoise_sigma, colorize, upscale
 
 def process_image_request(rid, orig_image_binary, img_name, img_width, img_height,
                           colorize, upscale, denoise, denoise_sigma, upscale_factor,
-                          cache, manga_title, manga_chapter, check_grayscale=False):
-    cache_key = hashlib.sha1(orig_image_binary).hexdigest() + f':{int(denoise)}:{denoise_sigma}:{int(colorize)}:{int(upscale)}:{upscale_factor}'
+                          cache, manga_title, manga_chapter, check_grayscale=False, max_width=0):
+    cache_key = hashlib.sha1(orig_image_binary).hexdigest() + f':{int(denoise)}:{denoise_sigma}:{int(colorize)}:{int(upscale)}:{upscale_factor}:{max_width}'
     with mem_cache_lock:
         cached_bytes = mem_cache.get(cache_key)
         if cached_bytes is not None:
@@ -135,6 +135,11 @@ def process_image_request(rid, orig_image_binary, img_name, img_width, img_heigh
         except Exception as te:
             print(f'[-] [{rid}] Error while caching: {te}')
 
+    # Optional Retina/mobile width cap after 4x AI upscaling (preserves sharpening, cuts mobile RAM/bandwidth 3-4x)
+    if max_width and max_width > 0 and image.shape[1] > max_width:
+        new_h = max(1, int(round(image.shape[0] * (max_width / image.shape[1]))))
+        image = np.array(PIL.Image.fromarray(image).resize((max_width, new_h), PIL.Image.Resampling.LANCZOS))
+
     webp_bytes = image_to_webp_bytes(image)
     with mem_cache_lock:
         mem_cache[cache_key] = webp_bytes
@@ -165,6 +170,7 @@ def colorize_binary():
         cache = _parse_bool_header(request.headers.get('X-MC-Cache'), False)
         manga_title = urllib.parse.unquote(request.headers.get('X-MC-Title', ''))
         manga_chapter = urllib.parse.unquote(request.headers.get('X-MC-Chapter', ''))
+        max_width = _parse_int_header(request.headers.get('X-MC-Max-Width'), 0)
 
         if denoise_sigma < 0:
             denoise_sigma = config.denoise_sigma
@@ -199,7 +205,7 @@ def colorize_binary():
         webp_bytes, cache_status, skip_msg = process_image_request(
             rid, orig_image_binary, img_name, img_width, img_height,
             colorize, upscale, denoise, denoise_sigma, upscale_factor,
-            cache, manga_title, manga_chapter, check_grayscale=check_grayscale
+            cache, manga_title, manga_chapter, check_grayscale=check_grayscale, max_width=max_width
         )
         if skip_msg is not None:
             return Response(b'', status=204, headers={'X-MC-Status': 'skipped'})
@@ -232,6 +238,7 @@ def colorize_image_data():
         cache = req_json.get('cache', False)
         manga_title = req_json.get('mangaTitle', '')
         manga_chapter = req_json.get('mangaChapter', '')
+        max_width = _parse_int_header(req_json.get('maxWidth'), 0)
 
         if denoise_sigma < 0:
             print(f'[-] [{rid}] Denoiser sigma ({denoise_sigma}) cannot be negative, using default')
@@ -269,7 +276,7 @@ def colorize_image_data():
         webp_bytes, _, skip_msg = process_image_request(
             rid, orig_image_binary, img_name, img_width, img_height,
             colorize, upscale, denoise, denoise_sigma, upscale_factor,
-            cache, manga_title, manga_chapter, check_grayscale=not img_data
+            cache, manga_title, manga_chapter, check_grayscale=not img_data, max_width=max_width
         )
         if skip_msg is not None:
             return jsonify({'msg': skip_msg})
