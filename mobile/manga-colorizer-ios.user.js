@@ -1,12 +1,15 @@
 // ==UserScript==
 // @name         Manga Colorizer Lite (iOS / Mobile)
 // @namespace    https://github.com/magoulias/Manga-Colorizer-Lite
-// @version      0.5.6
+// @version      0.5.7
 // @description  AI manga colorization & 4x upscaling optimized for iOS Safari (Userscripts app) and mobile browsers.
 // @author       Marcus Magoulias
 // @match        *://*/*
+// @connect      *
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -272,25 +275,62 @@
         $s('mc-ping').textContent = '';
         $s('mc-url').focus();
     };
+    const gmXhr = typeof GM_xmlhttpRequest === 'function'
+        ? GM_xmlhttpRequest
+        : (typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function' ? GM.xmlHttpRequest.bind(GM) : null);
+
+    function gmRequest({ method = 'GET', url, headers = {}, data = undefined, timeout = 30000 }) {
+        return new Promise((resolve, reject) => {
+            if (!gmXhr) return reject(new Error('GM_xmlhttpRequest unavailable'));
+            gmXhr({
+                method,
+                url,
+                headers,
+                data,
+                timeout,
+                onload: (res) => resolve({ status: res.status, text: res.responseText || '' }),
+                onerror: () => reject(new Error('Network error')),
+                ontimeout: () => reject(new Error('Timed out')),
+            });
+        });
+    }
+
     $s('mc-test').onclick = async () => {
         const url = $s('mc-url').value.trim();
         const pingEl = $s('mc-ping');
         if (!/^https?:\/\//.test(url)) { pingEl.textContent = 'Enter a full http:// or https:// URL'; return; }
         saveSettings({ apiURL: url });
+        pingEl.style.color = '#8b909b';
         pingEl.textContent = 'Testing…';
+        const target = new URL('/', url).toString();
         const t0 = performance.now();
         try {
-            const r = await fetch(new URL('/', url).toString(), { headers: { 'ngrok-skip-browser-warning': '1' }, cache: 'no-store' });
+            const r = await fetch(target, { headers: { 'ngrok-skip-browser-warning': '1' }, cache: 'no-store' });
             const txt = await r.text();
             if (r.ok && txt.includes('Up and Running')) {
                 pingEl.textContent = `Connected · ${Math.round(performance.now() - t0)} ms`;
                 pingEl.style.color = '#3de0d0';
-            } else {
-                pingEl.textContent = `Unexpected response (${r.status})`;
-                pingEl.style.color = '#ff6b6b';
+                return;
             }
+            pingEl.textContent = `Unexpected response (${r.status})`;
+            pingEl.style.color = '#ff6b6b';
         } catch {
-            pingEl.textContent = 'Offline — check Tailscale & manga-color';
+            // Fallback to GM_xmlhttpRequest in case the manga site's CSP blocks fetch()
+            if (gmXhr) {
+                try {
+                    const gr = await gmRequest({ url: target, headers: { 'ngrok-skip-browser-warning': '1' }, timeout: 8000 });
+                    if (gr.status >= 200 && gr.status < 300 && gr.text.includes('Up and Running')) {
+                        binarySupport.set(url, false); // Use GM JSON path on CSP-restricted sites
+                        pingEl.textContent = `Connected (CSP bypass) · ${Math.round(performance.now() - t0)} ms`;
+                        pingEl.style.color = '#3de0d0';
+                        return;
+                    }
+                    pingEl.textContent = `Server returned HTTP ${gr.status}`;
+                    pingEl.style.color = '#ff6b6b';
+                    return;
+                } catch {}
+            }
+            pingEl.textContent = 'Offline — open this URL in a new Safari tab to check Tailscale';
             pingEl.style.color = '#ff6b6b';
         }
     };
@@ -465,62 +505,72 @@
 
             const useBinary = binarySupport.get(S.apiURL) !== false;
             if (useBinary) {
-                const headers = {
-                    'ngrok-skip-browser-warning': '1',
-                    'X-MC-Name': encodeURIComponent(imgName),
-                    'X-MC-URL': encodeURI(origSrc),
-                    'X-MC-Width': String(w),
-                    'X-MC-Height': String(h),
-                    'X-MC-Denoise': String(preset.denoise),
-                    'X-MC-Colorize': 'true',
-                    'X-MC-Upscale': String(preset.upscale),
-                    'X-MC-Denoise-Sigma': String(S.denoiseSigma),
-                    'X-MC-Upscale-Factor': '4',
-                    'X-MC-Max-Width': String(preset.maxWidth || 0),
-                };
-                if (blob) headers['Content-Type'] = blob.type || 'image/jpeg';
+                try {
+                    const headers = {
+                        'ngrok-skip-browser-warning': '1',
+                        'X-MC-Name': encodeURIComponent(imgName),
+                        'X-MC-URL': encodeURI(origSrc),
+                        'X-MC-Width': String(w),
+                        'X-MC-Height': String(h),
+                        'X-MC-Denoise': String(preset.denoise),
+                        'X-MC-Colorize': 'true',
+                        'X-MC-Upscale': String(preset.upscale),
+                        'X-MC-Denoise-Sigma': String(S.denoiseSigma),
+                        'X-MC-Upscale-Factor': '4',
+                        'X-MC-Max-Width': String(preset.maxWidth || 0),
+                    };
+                    if (blob) headers['Content-Type'] = blob.type || 'image/jpeg';
 
-                const resp = await fetch(new URL('colorize-binary', S.apiURL).toString(), {
-                    method: 'POST', headers, body: blob || undefined,
-                });
+                    const resp = await fetch(new URL('colorize-binary', S.apiURL).toString(), {
+                        method: 'POST', headers, body: blob || undefined,
+                    });
 
-                if (resp.status === 404 || resp.status === 405) {
-                    binarySupport.set(S.apiURL, false);
-                } else if (resp.status === 204) {
-                    img.dataset.mcColored = '1';
-                    return;
-                } else if (!resp.ok) {
-                    throw new Error(`HTTP ${resp.status}`);
-                } else {
-                    binarySupport.set(S.apiURL, true);
-                    lastStats.retrying = false;
-                    const outBlob = await resp.blob();
-                    const dataUrl = await blobToDataURL(outBlob);
-                    if (img.src === origSrc) {
-                        img.dataset.mcOrigSrc = origSrc;
-                        img.dataset.mcColoredSrc = dataUrl;
+                    if (resp.status === 404 || resp.status === 405) {
+                        binarySupport.set(S.apiURL, false);
+                    } else if (resp.status === 204) {
                         img.dataset.mcColored = '1';
-                        if (img.srcset) img.srcset = '';
-                        if (!S.showOriginal) img.src = dataUrl;
+                        return;
+                    } else if (!resp.ok) {
+                        throw new Error(`HTTP ${resp.status}`);
+                    } else {
+                        binarySupport.set(S.apiURL, true);
+                        lastStats.retrying = false;
+                        const outBlob = await resp.blob();
+                        const dataUrl = await blobToDataURL(outBlob);
+                        if (img.src === origSrc) {
+                            img.dataset.mcOrigSrc = origSrc;
+                            img.dataset.mcColoredSrc = dataUrl;
+                            img.dataset.mcColored = '1';
+                            if (img.srcset) img.srcset = '';
+                            if (!S.showOriginal) img.src = dataUrl;
+                        }
+                        return;
                     }
-                    return;
+                } catch (binErr) {
+                    if (!gmXhr) throw binErr;
+                    binarySupport.set(S.apiURL, false);
                 }
             }
 
-            // Legacy JSON fallback for older remote/Kaggle servers
+            // JSON fallback (uses GM_xmlhttpRequest when available to bypass strict site CSPs)
             const postData = {
                 imgName, imgURL: origSrc, imgWidth: w, imgHeight: h,
                 denoise: preset.denoise, colorize: true, upscale: preset.upscale,
                 denoiseSigma: S.denoiseSigma, upscaleFactor: 4, maxWidth: preset.maxWidth || 0,
             };
             if (canSendData && blob) postData.imgData = await blobToDataURL(blob);
-            const resp = await fetch(new URL('colorize-image-data', S.apiURL).toString(), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' },
-                body: JSON.stringify(postData),
-            });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            const json = await resp.json();
+            const jsonUrl = new URL('colorize-image-data', S.apiURL).toString();
+            const jsonHeaders = { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' };
+            let json;
+            if (gmXhr) {
+                const gr = await gmRequest({ method: 'POST', url: jsonUrl, headers: jsonHeaders, data: JSON.stringify(postData), timeout: 60000 });
+                if (gr.status < 200 || gr.status >= 300) throw new Error(`HTTP ${gr.status}`);
+                json = JSON.parse(gr.text);
+            } else {
+                const resp = await fetch(jsonUrl, { method: 'POST', headers: jsonHeaders, body: JSON.stringify(postData) });
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                json = await resp.json();
+            }
             if (json.colorImgData && img.src === origSrc) {
                 lastStats.retrying = false;
                 img.dataset.mcOrigSrc = origSrc;
