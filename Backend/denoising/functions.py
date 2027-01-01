@@ -35,14 +35,11 @@ def concatenate_input_noise_map(input, noise_sigma):
     Wout = W//sca
     idxL = [[0, 0], [0, 1], [1, 0], [1, 1]]
 
-    # Fill the downsampled image with zeros
-    if 'cuda' in dtype:
-        downsampledfeatures = torch.cuda.FloatTensor(N, Cout, Hout, Wout).fill_(0)
-    else:
-        downsampledfeatures = torch.FloatTensor(N, Cout, Hout, Wout).fill_(0)
+    # Fill the downsampled image with zeros on the same device and dtype as input
+    downsampledfeatures = input.new_zeros((N, Cout, Hout, Wout))
 
     # Build the CxH/2xW/2 noise map
-    noise_map = noise_sigma.view(N, 1, 1, 1).repeat(1, C, Hout, Wout)
+    noise_map = noise_sigma.to(device=input.device, dtype=input.dtype).view(N, 1, 1, 1).repeat(1, C, Hout, Wout)
 
     # Populate output
     for idx in range(sca2):
@@ -62,7 +59,6 @@ class UpSampleFeaturesFunction(Function):
     @staticmethod
     def forward(ctx, input):
         N, Cin, Hin, Win = input.size()
-        dtype = input.type()
         sca = 2
         sca2 = sca*sca
         Cout = Cin//sca2
@@ -72,7 +68,7 @@ class UpSampleFeaturesFunction(Function):
 
         assert (Cin%sca2 == 0), 'Invalid input dimensions: number of channels should be divisible by 4'
 
-        result = torch.zeros((N, Cout, Hout, Wout)).type(dtype)
+        result = input.new_zeros((N, Cout, Hout, Wout))
         for idx in range(sca2):
             result[:, :, idxL[idx][0]::sca, idxL[idx][1]::sca] = input[:, idx:Cin:sca2, :, :]
 
@@ -81,7 +77,6 @@ class UpSampleFeaturesFunction(Function):
     @staticmethod
     def backward(ctx, grad_output):
         N, Cg_out, Hg_out, Wg_out = grad_output.size()
-        dtype = grad_output.data.type()
         sca = 2
         sca2 = sca*sca
         Cg_in = sca2*Cg_out
@@ -90,7 +85,7 @@ class UpSampleFeaturesFunction(Function):
         idxL = [[0, 0], [0, 1], [1, 0], [1, 1]]
 
         # Build output
-        grad_input = torch.zeros((N, Cg_in, Hg_in, Wg_in)).type(dtype)
+        grad_input = grad_output.new_zeros((N, Cg_in, Hg_in, Wg_in))
         # Populate output
         for idx in range(sca2):
             grad_input[:, idx:Cg_in:sca2, :, :] = grad_output.data[:, :, idxL[idx][0]::sca, idxL[idx][1]::sca]

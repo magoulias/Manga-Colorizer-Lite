@@ -8,7 +8,6 @@ import string
 import numpy as np
 import cv2
 import torch
-from matplotlib import pyplot as plt
 import PIL.ImageChops, PIL.ImageOps, PIL.Image
 
 
@@ -56,9 +55,11 @@ def resize_pad(img, size = 256):
 
 def image_to_base64(img, format="WEBP"):
     buffered = io.BytesIO()
-    img = PIL.Image.fromarray(img)
-    img.save(buffered, format=format)
-    buffered.seek(0)
+    img_pil = PIL.Image.fromarray(img)
+    if format.upper() == "WEBP":
+        img_pil.save(buffered, format="WEBP", quality=88, method=0)
+    else:
+        img_pil.save(buffered, format=format)
     img_byte = buffered.getvalue()
     return f"data:image/{format.lower()};base64," + base64.b64encode(img_byte).decode('utf-8')
 
@@ -69,7 +70,10 @@ def load_image_as_base64(filepath, format="WEBP"):
 
 def save_image(image, filename, format="WEBP"):
     image_pil = PIL.Image.fromarray(image)
-    image_pil.save(filename, format=format)
+    if format.upper() == "WEBP":
+        image_pil.save(filename, format="WEBP", quality=88, method=0)
+    else:
+        image_pil.save(filename, format=format)
 
 def sanitize_string(input_string):
     sanitized_string = re.sub(r'[^\w]', '_', input_string)
@@ -89,7 +93,10 @@ def generate_random_id(length=8):
     return random_id
 
 def clear_torch_cache():
-    torch.cuda.empty_cache()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    elif hasattr(torch, 'mps') and torch.backends.mps.is_available():
+        torch.mps.empty_cache()
 
 def tile_process(model, img, scale, tile_size, tile_pad):
     if scale == 2: print('[-] ScaleFactor=2 is broken, please do not use it yet')

@@ -1,8 +1,12 @@
 import argparse
 import base64
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import io
 import json
 import random
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -104,6 +108,14 @@ def colorize_image_data():
             print(f'[-] [{rid}] {msg}')
             return jsonify({'msg': f'Image: {img_name}, Error: {msg}'})
 
+        cache_key = hashlib.sha1(orig_image_binary).hexdigest() + f':{int(denoise)}:{denoise_sigma}:{int(colorize)}:{int(upscale)}:{upscale_factor}'
+        with mem_cache_lock:
+            cached_b64 = mem_cache.get(cache_key)
+            if cached_b64 is not None:
+                mem_cache.move_to_end(cache_key)
+                print(f'[+] [{rid}] Memory cache hit (instant)')
+                return jsonify({'colorImgData': cached_b64})
+
         imgio = io.BytesIO(orig_image_binary)
         image = PIL.Image.open(imgio)
         image = np.array(image)
@@ -115,17 +127,20 @@ def colorize_image_data():
                 print(f'[+] [{rid}] Image already colored: {coloredness}')
                 return jsonify({'msg': f'Image: {img_name}, Already colored: {coloredness} > 1'})
 
-        if denoise:
-            print(f'[*] [{rid}] Denoising image...')
-            image = denoise_image(rid, image, denoiser, denoise_sigma)
+        # Serialize GPU inference to prevent MPS/CUDA command-queue contention and shared-state races
+        # while allowing HTTP/decode/WebP-encode to run concurrently on CPU threads.
+        with inference_lock:
+            if denoise:
+                print(f'[*] [{rid}] Denoising image...')
+                image = denoise_image(rid, image, denoiser, denoise_sigma)
 
-        if colorize:
-            print(f'[*] [{rid}] Colorizing image...')
-            image = colorize_image(rid, image, colorizer)
+            if colorize:
+                print(f'[*] [{rid}] Colorizing image...')
+                image = colorize_image(rid, image, colorizer)
 
-        if upscale:
-            print(f'[*] [{rid}] Upscaling image...')
-            image = upscale_image(rid, image, upscaler, upscale_factor)
+            if upscale:
+                print(f'[*] [{rid}] Upscaling image...')
+                image = upscale_image(rid, image, upscaler, upscale_factor)
 
         if cache:
             try:
@@ -138,6 +153,10 @@ def colorize_image_data():
                 print(f'[-] [{rid}] Error while cacheing: {te}')
 
         result_image_data64 = image_to_base64(image)
+        with mem_cache_lock:
+            mem_cache[cache_key] = result_image_data64
+            if len(mem_cache) > MEM_CACHE_MAX:
+                mem_cache.popitem(last=False)
         return jsonify({'colorImgData': result_image_data64})
 
     except RuntimeError as e:
@@ -246,14 +265,23 @@ config = None
 colorizer = None
 upscaler = None
 denoiser = None
+inference_lock = threading.Lock()
+mem_cache = OrderedDict()
+mem_cache_lock = threading.Lock()
+MEM_CACHE_MAX = 32
 
 def initialize_components():
     global colorizer, upscaler, denoiser
 
-    colorizer = MangaColorizator(config) if config.colorize else None
-    upscaler = MangaUpscaler(config) if config.upscale else None
-    denoiser = MangaDenoiser(config) if config.denoise else None
-    print(f'[+] Components initialized')
+    t0 = time.time()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_col = pool.submit(MangaColorizator, config) if config.colorize else None
+        f_up = pool.submit(MangaUpscaler, config) if config.upscale else None
+        f_den = pool.submit(MangaDenoiser, config) if config.denoise else None
+        colorizer = f_col.result() if f_col else None
+        upscaler = f_up.result() if f_up else None
+        denoiser = f_den.result() if f_den else None
+    print(f'[+] Components initialized in {time.time() - t0:.2f}s')
 
 
 if __name__ == '__main__':
@@ -280,15 +308,20 @@ if __name__ == '__main__':
 
     config = parser.parse_args()
 
+    import torch
     if config.device == 'auto':  # NVIDIA GPU, else Apple Silicon, else CPU
-        import torch
         config.device = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'
-    print(f"[*] Using device: {config.device}")
+    if config.device == 'cuda':
+        torch.backends.cudnn.benchmark = True
+    elif config.device == 'cpu':
+        torch.set_num_threads(os.cpu_count() or 4)
+    precision = 'FP16' if config.device in ('mps', 'cuda') else 'FP32'
+    print(f"[*] Using device: {config.device} ({precision})")
 
     # Model Configuration
-    # 1. ESRGAN Settings
+    # 1. ESRGAN Settings: single-pass full image on GPU (MPS/CUDA) avoids 12-tile overhead; tile on CPU
     config.esrgan = ModelSettings()
-    config.esrgan.tile_size = 256
+    config.esrgan.tile_size = 0 if config.device in ('mps', 'cuda') else 256
     config.esrgan.tile_pad = 10
 
     # 2. GigaGAN (AuraSR) Settings

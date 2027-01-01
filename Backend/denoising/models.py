@@ -93,8 +93,7 @@ class FFDNet(nn.Module):
         self.upsamplefeatures = UpSampleFeatures()
 
     def forward(self, x, noise_sigma):
-        concat_noise_x = functions.concatenate_input_noise_map(x.data, noise_sigma.data)
-        concat_noise_x = Variable(concat_noise_x)
+        concat_noise_x = functions.concatenate_input_noise_map(x, noise_sigma)
         h_dncnn = self.intermediate_dncnn(concat_noise_x)
         pred_noise = self.upsamplefeatures(h_dncnn)
         return pred_noise

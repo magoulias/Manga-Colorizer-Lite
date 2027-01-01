@@ -29,6 +29,9 @@ class FFDNetDenoiser:
         self.weights_dir = _weights_dir
         self.channels = _in_ch
         self.device = _device
+        self.torch_device = torch.device(self.device)
+        self.use_fp16 = self.device in ('mps', 'cuda')
+        self.dtype = torch.float16 if self.use_fp16 else torch.float32
         
         self.model = FFDNet(num_input_channels = _in_ch)
         self.load_weights()
@@ -38,15 +41,10 @@ class FFDNetDenoiser:
     def load_weights(self):
         weights_name = 'net_rgb.pth' if self.channels == 3 else 'net_gray.pth'
         weights_path = os.path.join(self.weights_dir, weights_name)
-        if self.device == 'cuda':
-            state_dict = torch.load(weights_path, map_location=torch.device('cpu'), weights_only=False)
-            device_ids = [0]
-            self.model = nn.DataParallel(self.model, device_ids=device_ids).cuda()
-        else:
-            state_dict = torch.load(weights_path, map_location='cpu', weights_only=False)
-            # CPU mode: remove the DataParallel wrapper
-            state_dict = remove_dataparallel_wrapper(state_dict)
+        state_dict = torch.load(weights_path, map_location='cpu', weights_only=False)
+        state_dict = remove_dataparallel_wrapper(state_dict)
         self.model.load_state_dict(state_dict)
+        self.model = self.model.to(device=self.torch_device, dtype=self.dtype)
         
     def get_denoised_image(self, imorig, sigma = None):
         
@@ -82,36 +80,19 @@ class FFDNetDenoiser:
             expanded_w = True
             imorig = np.concatenate((imorig, imorig[:, :, :, -1][:, :, :, np.newaxis]), axis=3)
 
+        with torch.inference_mode():
+            imnoisy = torch.from_numpy(np.ascontiguousarray(imorig)).to(device=self.torch_device, dtype=self.dtype)
+            nsigma = torch.tensor([cur_sigma], device=self.torch_device, dtype=self.dtype)
 
-        imorig = torch.Tensor(imorig)
+            # Estimate noise and subtract it from the input image
+            im_noise_estim = self.model(imnoisy, nsigma)
+            outim = torch.clamp(imnoisy - im_noise_estim, 0., 1.)
 
+            if expanded_h:
+                outim = outim[:, :, :-1, :]
+            if expanded_w:
+                outim = outim[:, :, :, :-1]
 
-        # Sets data type according to CPU or GPU modes
-        if self.device == 'cuda':
-            dtype = torch.cuda.FloatTensor
-        else:
-            dtype = torch.FloatTensor
-
-        imnoisy = imorig.clone()
-
-
-        with torch.no_grad():
-            imorig, imnoisy = imorig.type(dtype), imnoisy.type(dtype)
-            nsigma = torch.FloatTensor([cur_sigma]).type(dtype)
-
-
-        # Estimate noise and subtract it to the input image
-        im_noise_estim = self.model(imnoisy, nsigma)
-        outim = torch.clamp(imnoisy-im_noise_estim, 0., 1.)
-
-        if expanded_h:
-            imorig = imorig[:, :, :-1, :]
-            outim = outim[:, :, :-1, :]
-            imnoisy = imnoisy[:, :, :-1, :]
-
-        if expanded_w:
-            imorig = imorig[:, :, :, :-1]
-            outim = outim[:, :, :, :-1]
-            imnoisy = imnoisy[:, :, :, :-1]
+            outim = outim.float().cpu()
         
         return variable_to_cv2_image(outim)

@@ -23,14 +23,17 @@ class ColorizationStrategy:
 class AlacGANStrategy(ColorizationStrategy):
     def __init__(self, config):
         super().__init__(config)
+        self.use_fp16 = self.device in ('mps', 'cuda')
+        self.dtype = torch.float16 if self.use_fp16 else torch.float32
         self.model = AlacGANGenerator().to(self.device)
         self.load_weights(config.colorizer_path)
+        self.model.to(device=self.device, dtype=self.dtype)
         self.model.eval()
         self.params = config.alacgan
 
     def load_weights(self, path):
         try:
-            state_dict = torch.load(path, map_location=self.device)
+            state_dict = torch.load(path, map_location=self.device, weights_only=False)
             if 'module' in list(state_dict.keys())[0]:
                 state_dict = {k.replace('module.', ''): v for k, v in state_dict.items()}
             self.model.generator.load_state_dict(state_dict)
@@ -43,10 +46,10 @@ class AlacGANStrategy(ColorizationStrategy):
         if target_size % 32 != 0: target_size = (target_size // 32) * 32
 
         processed_img, pad = resize_pad(image, target_size)
-        img_tensor = ToTensor()(processed_img).unsqueeze(0).to(self.device)
-        hint = torch.zeros(1, 4, img_tensor.shape[2], img_tensor.shape[3]).float().to(self.device)
 
-        with torch.no_grad():
+        with torch.inference_mode():
+            img_tensor = ToTensor()(processed_img).unsqueeze(0).to(device=self.device, dtype=self.dtype)
+            hint = torch.zeros(1, 4, img_tensor.shape[2], img_tensor.shape[3], device=self.device, dtype=self.dtype)
             model_input = torch.cat([img_tensor, hint], 1)
 
             if self.params.tile_size > 0:
@@ -57,24 +60,28 @@ class AlacGANStrategy(ColorizationStrategy):
             else:
                 fake_color, _ = self.model(model_input)
 
-            result = fake_color[0].detach().permute(1, 2, 0) * 0.5 + 0.5
+            result = fake_color[0].float().permute(1, 2, 0) * 0.5 + 0.5
             if pad[0] != 0: result = result[:-pad[0]]
             if pad[1] != 0: result = result[:, :-pad[1]]
+            result = (result.clamp_(0, 1) * 255.0).to(torch.uint8).cpu().numpy()
 
-        return (result.cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
+        return result
 
 
 class CycleGANStrategy(ColorizationStrategy):
     def __init__(self, config):
         super().__init__(config)
+        self.use_fp16 = self.device in ('mps', 'cuda')
+        self.dtype = torch.float16 if self.use_fp16 else torch.float32
         self.model = CycleGANGenerator(input_nc=3, output_nc=3, ngf=64).to(self.device)
         self.load_weights(config.colorizer_path)
+        self.model.to(device=self.device, dtype=self.dtype)
         self.model.train()
         self.params = config.cyclegan
 
     def load_weights(self, path):
         try:
-            checkpoint = torch.load(path, map_location=self.device)
+            checkpoint = torch.load(path, map_location=self.device, weights_only=False)
             if isinstance(checkpoint, dict) and 'state_dict' in checkpoint:
                 sd = checkpoint['state_dict']
             elif isinstance(checkpoint, dict) and 'model' in checkpoint:
@@ -93,13 +100,14 @@ class CycleGANStrategy(ColorizationStrategy):
         if target_size % 4 != 0: target_size = (target_size // 4) * 4
 
         processed_img, pad = resize_pad(image, target_size)
-        img_tensor = ToTensor()(processed_img).unsqueeze(0).to(self.device)
-        img_tensor = (img_tensor - 0.5) / 0.5
 
-        if img_tensor.shape[1] == 1:
-            img_tensor = img_tensor.repeat(1, 3, 1, 1)
+        with torch.inference_mode():
+            img_tensor = ToTensor()(processed_img).unsqueeze(0).to(device=self.device, dtype=self.dtype)
+            img_tensor = (img_tensor - 0.5) / 0.5
 
-        with torch.no_grad():
+            if img_tensor.shape[1] == 1:
+                img_tensor = img_tensor.repeat(1, 3, 1, 1)
+
             if self.params.tile_size > 0:
                 fake_color = tile_process(
                     self.model, img_tensor, 1,
@@ -108,11 +116,12 @@ class CycleGANStrategy(ColorizationStrategy):
             else:
                 fake_color = self.model(img_tensor)
 
-            result = fake_color[0].detach().permute(1, 2, 0) * 0.5 + 0.5
+            result = fake_color[0].float().permute(1, 2, 0) * 0.5 + 0.5
             if pad[0] != 0: result = result[:-pad[0]]
             if pad[1] != 0: result = result[:, :-pad[1]]
+            result = (result.clamp_(0, 1) * 255.0).to(torch.uint8).cpu().numpy()
 
-        return (result.cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
+        return result
 
 
 class MangaColorizator:

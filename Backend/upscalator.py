@@ -19,8 +19,11 @@ class UpscalingStrategy:
 class ESRGANStrategy(UpscalingStrategy):
     def __init__(self, config):
         super().__init__(config)
+        self.use_fp16 = self.device in ('mps', 'cuda')
+        self.dtype = torch.float16 if self.use_fp16 else torch.float32
         self.model = ESRGANNet().to(self.device)
         self.load_weights(config.upscaler_path)
+        self.model.to(device=self.device, dtype=self.dtype)
         self.model.eval()
         self.params = config.esrgan
 
@@ -33,25 +36,27 @@ class ESRGANStrategy(UpscalingStrategy):
             print(f"[-] Failed to load ESRGAN weights: {e}")
 
     def upscale(self, image, factor):
-        img_tensor = torch.from_numpy(image).to(self.device)
-        result = img_tensor.permute(2, 0, 1).unsqueeze(0).float()
+        with torch.inference_mode():
+            img_tensor = torch.from_numpy(np.ascontiguousarray(image)).to(device=self.device, dtype=self.dtype)
+            inp = img_tensor.permute(2, 0, 1).unsqueeze(0)
 
-        with torch.no_grad():
             if self.params.tile_size > 0:
                 result = tile_process(
                     self.model,
-                    result,
+                    inp,
                     factor,
                     self.params.tile_size,
                     self.params.tile_pad
                 )
             else:
-                result = self.model(result)
+                try:
+                    result = self.model(inp)
+                except RuntimeError:
+                    # Fallback to large tiles if a huge page ever hits memory limits
+                    result = tile_process(self.model, inp, factor, 512, self.params.tile_pad)
 
-        result = result.data.squeeze().float().cpu().clamp_(0, 1).numpy()
-        result = np.transpose(result[[2, 1, 0], :, :], (1, 2, 0))
-        result = (result * 255.0).round().astype(np.uint8)
-        result = result[:, :, ::-1]
+            result = (result.squeeze(0).float().clamp_(0, 1) * 255.0).round().to(torch.uint8)
+            result = result.permute(1, 2, 0).cpu().numpy()
 
         return result
 
