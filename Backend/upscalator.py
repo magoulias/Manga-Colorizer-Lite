@@ -35,7 +35,7 @@ class ESRGANStrategy(UpscalingStrategy):
         except Exception as e:
             print(f"[-] Failed to load ESRGAN weights: {e}")
 
-    def upscale_tensor(self, inp, factor):
+    def upscale_tensor(self, inp, factor, max_width=0):
         with torch.inference_mode():
             inp = inp.to(device=self.device, dtype=self.dtype)
             if self.params.tile_size > 0:
@@ -53,8 +53,14 @@ class ESRGANStrategy(UpscalingStrategy):
                     # Fallback to large tiles if a huge page ever hits memory limits
                     result = tile_process(self.model, inp, factor, 512, self.params.tile_pad)
 
-            result = (result.squeeze(0).float().clamp_(0, 1) * 255.0).round().to(torch.uint8)
-            result = result.permute(1, 2, 0).cpu().numpy()
+            # Optional GPU-side downscale (e.g. mobile Retina cap) avoids copying full 4x tensor to CPU
+            if max_width and max_width > 0 and result.shape[3] > max_width:
+                new_h = max(1, int(round(result.shape[2] * (max_width / result.shape[3]))))
+                result = torch.nn.functional.interpolate(result, size=(new_h, max_width), mode='area')
+
+            # Keep post-processing in-place in FP16 (0..255 is exact in FP16) to avoid a ~95MB FP32 copy
+            result = result.squeeze(0).clamp_(0, 1).mul_(255.0).round_().to(torch.uint8)
+            result = result.permute(1, 2, 0).contiguous().cpu().numpy()
 
         return result
 
@@ -138,7 +144,7 @@ class MangaUpscaler:
 
         return self.strategy.upscale(image, factor)
 
-    def upscale_tensor(self, tensor, factor):
+    def upscale_tensor(self, tensor, factor, max_width=0):
         if hasattr(self.strategy, 'upscale_tensor'):
-            return self.strategy.upscale_tensor(tensor, factor)
+            return self.strategy.upscale_tensor(tensor, factor, max_width=max_width)
         return None

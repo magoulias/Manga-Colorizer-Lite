@@ -299,10 +299,10 @@ class Generator(nn.Module):
         
         
         x = torch.tanh(self.exit(torch.cat([x, x0], 1)))
-        
-        decoder_output = self.deconv_for_decoder(out)
 
-        return x, decoder_output  
+        decoder_output = self.deconv_for_decoder(out) if self.training else None
+
+        return x, decoder_output
 
 
 class Colorizer(nn.Module):

@@ -66,7 +66,7 @@ def _parse_int_header(val, default):
         return default
 
 
-def run_inference_pipeline(rid, image, denoise, denoise_sigma, colorize, upscale, upscale_factor):
+def run_inference_pipeline(rid, image, denoise, denoise_sigma, colorize, upscale, upscale_factor, max_width=0):
     # Serialize GPU inference to prevent MPS/CUDA command-queue contention and shared-state races
     # while allowing HTTP/decode/WebP-encode to run concurrently on CPU threads.
     with inference_lock:
@@ -82,7 +82,7 @@ def run_inference_pipeline(rid, image, denoise, denoise_sigma, colorize, upscale
             color_tensor = colorizer.colorize_tensor()
             t_col = time.time() - t0
             t1 = time.time()
-            image = upscaler.upscale_tensor(color_tensor, upscale_factor)
+            image = upscaler.upscale_tensor(color_tensor, upscale_factor, max_width=max_width)
             t_up = time.time() - t1
             print(f'[+] [{rid}] Colorized ({t_col:.2f}s) + Upscaled x{upscale_factor} ({t_up:.2f}s) -> {[*image.shape]}')
             return image
@@ -123,7 +123,9 @@ def process_image_request(rid, orig_image_binary, img_name, img_width, img_heigh
             return None, 'skipped', f'Image: {img_name}, Already colored: {coloredness:.2f} > 12'
 
     image = np.array(pil_image)
-    image = run_inference_pipeline(rid, image, denoise, denoise_sigma, colorize, upscale, upscale_factor)
+    # Only pass max_width into GPU pipeline if disk caching isn't requesting full-res output
+    gpu_max_width = max_width if not cache else 0
+    image = run_inference_pipeline(rid, image, denoise, denoise_sigma, colorize, upscale, upscale_factor, max_width=gpu_max_width)
 
     if cache:
         try:
@@ -135,7 +137,7 @@ def process_image_request(rid, orig_image_binary, img_name, img_width, img_heigh
         except Exception as te:
             print(f'[-] [{rid}] Error while caching: {te}')
 
-    # Optional Retina/mobile width cap after 4x AI upscaling (preserves sharpening, cuts mobile RAM/bandwidth 3-4x)
+    # Optional Retina/mobile width cap if not already applied on GPU
     if max_width and max_width > 0 and image.shape[1] > max_width:
         new_h = max(1, int(round(image.shape[0] * (max_width / image.shape[1]))))
         image = np.array(PIL.Image.fromarray(image).resize((max_width, new_h), PIL.Image.Resampling.LANCZOS))
