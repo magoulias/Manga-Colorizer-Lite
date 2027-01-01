@@ -35,14 +35,8 @@ async function test() {
   $("next1").disabled = !ok;
 }
 $("test").onclick = test;
-$("url").onkeydown = (e) => e.key === "Enter" && test();
-$("url").onpaste = () => setTimeout(() => { if (/^https?:\/\//.test($("url").value.trim())) test(); }, 30);
-$("paste-url").onclick = async () => {
-  try {
-    const text = (await navigator.clipboard.readText()).trim();
-    if (text) { $("url").value = text; $("url").focus(); if (/^https?:\/\//.test(text)) test(); }
-  } catch { $("url").focus(); }
-};
+$("url").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); test(); } });
+$("url").addEventListener("paste", () => setTimeout(() => { if (/^https?:\/\//.test($("url").value.trim())) test(); }, 30));
 $("clear-url").onclick = () => {
   $("url").value = ""; $("url").focus();
   ok = false; $("next1").disabled = true;
