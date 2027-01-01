@@ -276,6 +276,7 @@ if __name__ == '__main__':
 
     parser.add_argument('--upscale_factor', choices=[2, 4], default=4, type=int, help='Upscale by x2 or x4')
     parser.add_argument('--denoise_sigma', default=25, type=int, help='How much noise to expect from the image')
+    parser.add_argument('--port', default=5000, type=int, help='Port to bind the server to')
 
     config = parser.parse_args()
 
@@ -313,6 +314,6 @@ if __name__ == '__main__':
 
     if config.ssl:
         context = ('ssl/server.crt', 'ssl/server.key')
-        app.run(host='0.0.0.0', port=5000, ssl_context=context)
+        app.run(host='0.0.0.0', port=config.port, ssl_context=context)
     else:
-        app.run(host='0.0.0.0', port=5000)
+        app.run(host='0.0.0.0', port=config.port)

@@ -1,7 +1,8 @@
 web-ext-artifacts/
 __pycache__/
-Backendx/networks/generator.zip
-Backendx/manga/*
+Backend/.venv/
+Backend/networks/generator.zip
+Backend/manga/*
 .vs/
 
 dist/

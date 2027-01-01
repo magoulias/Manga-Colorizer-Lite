@@ -41,18 +41,7 @@ Manga Colorizer Lite is a free, open-source Firefox and Zen Browser extension th
 Pick **one**. The in-browser guide opens on install and walks through the same steps.
 
 <details open>
-<summary><b>A. Free cloud (Kaggle)</b>: no hardware, about 2 minutes</summary>
-
-1. Sign in to [kaggle.com](https://www.kaggle.com) and verify your phone (GPU access needs it).
-2. Import [`kaggle/manga-colorizer-kaggle.ipynb`](kaggle/manga-colorizer-kaggle.ipynb) (File → Import Notebook). Keep it **Private**.
-3. Get a free token from [ngrok](https://dashboard.ngrok.com/get-started/your-authtoken). In the notebook: Add-ons → Secrets → `NGROK_TOKEN`, and tick it.
-4. Side panel: Accelerator **GPU**, Internet **On**. Press **Run All**. After ~3 minutes the last cell prints your URL.
-
-Free quota is about 30 GPU hours a week.
-</details>
-
-<details>
-<summary><b>B. Your own PC or Mac mini</b>: one command, private over Tailscale</summary>
+<summary><b>A. Your own Mac or PC (recommended)</b>: one command, instant startup, no queues</summary>
 
 ```bash
 git clone https://github.com/magoulias/Manga-Colorizer-Lite && cd Manga-Colorizer-Lite
@@ -60,7 +49,20 @@ git clone https://github.com/magoulias/Manga-Colorizer-Lite && cd Manga-Colorize
 powershell -ExecutionPolicy Bypass -File server\run.ps1    # Windows
 ```
 
-Install [Tailscale](https://tailscale.com/download) on the server **and** on the computer you read on. The script prints a private `https://…ts.net` address that only your devices can reach. NVIDIA GPUs are fastest; Apple Silicon and CPU work too (not benchmarked).
+First run sets up `.venv`, installs dependencies, and downloads the AlacGAN weights (~123 MB) automatically; subsequent runs start in seconds. Paste **`http://localhost:5050`** into the extension (uses port `5050` by default to avoid macOS AirPlay Receiver on port `5000`; override with `PORT=...`).
+
+Uses **Apple Silicon (MPS)** or **NVIDIA (CUDA)** automatically (CPU works too, slower). To reach the server from another device, install [Tailscale](https://tailscale.com/download) on both machines and use the private `https://…ts.net` address printed by the script.
+</details>
+
+<details>
+<summary><b>B. Free cloud (Kaggle)</b>: fallback if you don't have a GPU, about 2 minutes</summary>
+
+1. Sign in to [kaggle.com](https://www.kaggle.com) and verify your phone (GPU access needs it).
+2. Import [`kaggle/manga-colorizer-kaggle.ipynb`](kaggle/manga-colorizer-kaggle.ipynb) (File → Import Notebook). Keep it **Private**.
+3. Get a free token from [ngrok](https://dashboard.ngrok.com/get-started/your-authtoken). In the notebook: Add-ons → Secrets → `NGROK_TOKEN`, and tick it.
+4. Side panel: Accelerator **GPU**, Internet **On**. Press **Run All**. After ~3 minutes the last cell prints your URL.
+
+Free quota is about 30 GPU hours a week. Note: Kaggle's free `GPU T4 x2` queue can back up during peak times (if **View Active Events** stays on `Queued`, cancel and retry off-peak or use Option A locally).
 </details>
 
 <details>
