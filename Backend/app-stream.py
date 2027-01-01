@@ -111,12 +111,16 @@ def process_image_request(rid, orig_image_binary, img_name, img_width, img_heigh
 
     imgio = io.BytesIO(orig_image_binary)
     pil_image = PIL.Image.open(imgio)
+    if pil_image.mode not in ('RGB', 'RGBA', 'L'):
+        pil_image = pil_image.convert('RGB')
     if check_grayscale:
-        coloredness = distance_from_grayscale(pil_image)
-        print(f'[+] [{rid}] Image distance from grayscale: {coloredness}')
-        if coloredness > 1:
-            print(f'[+] [{rid}] Image already colored: {coloredness}')
-            return None, 'skipped', f'Image: {img_name}, Already colored: {coloredness} > 1'
+        # Use a realistic threshold (mean channel diff > 12) so minor JPEG/WebP compression tint
+        # or warm scan paper on B&W manga is not falsely skipped as already colored.
+        coloredness = distance_from_grayscale(pil_image.convert('RGB'))
+        print(f'[+] [{rid}] Image distance from grayscale: {coloredness:.2f}')
+        if coloredness > 12:
+            print(f'[+] [{rid}] Image already colored: {coloredness:.2f}')
+            return None, 'skipped', f'Image: {img_name}, Already colored: {coloredness:.2f} > 12'
 
     image = np.array(pil_image)
     image = run_inference_pipeline(rid, image, denoise, denoise_sigma, colorize, upscale, upscale_factor)
@@ -186,6 +190,8 @@ def colorize_binary():
             orig_image_binary = raw_body
         elif img_url:
             orig_image_binary = retrieve_image_binary(rid, request, img_url)
+            if not orig_image_binary:
+                return jsonify({'msg': f'Image: {img_name}, Error: Failed to retrieve image from URL'}), 502
             check_grayscale = True
         else:
             return jsonify({'msg': f'Image: {img_name}, Error: Neither body nor X-MC-URL found'}), 400

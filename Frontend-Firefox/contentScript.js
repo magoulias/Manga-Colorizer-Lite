@@ -275,7 +275,7 @@ if (window.injectedMC !== 1) {
                 const headers = {
                     'ngrok-skip-browser-warning': '1',
                     'X-MC-Name': encodeURIComponent(imgName),
-                    'X-MC-URL': postMeta.imgURL,
+                    'X-MC-URL': encodeURI(postMeta.imgURL || ''),
                     'X-MC-Width': String(postMeta.imgWidth),
                     'X-MC-Height': String(postMeta.imgHeight),
                     'X-MC-Cache': String(postMeta.cache),
@@ -311,8 +311,9 @@ if (window.injectedMC !== 1) {
                 } else {
                     binarySupport.set(apiURL, true);
                     const outBlob = await response.blob();
-                    const objUrl = URL.createObjectURL(outBlob);
-                    applyColorizedSource(index, img, savedSrc, objUrl, imgName, true);
+                    // Convert binary WebP blob to data URL locally so strict site CSPs (img-src data:) never block blob: URLs
+                    const dataUrl = await blobToDataURL(outBlob);
+                    applyColorizedSource(index, img, savedSrc, dataUrl, imgName, false);
                     return;
                 }
             } catch (error) {
